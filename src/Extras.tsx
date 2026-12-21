@@ -21,7 +21,8 @@ import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import hljs from 'highlight.js/lib/common'
 import './extras.css'
-import type { Settings, Status, Upload, Usage } from '../shared'
+import type { Limit, Message, Settings, Status, Upload, Usage } from '../shared'
+import { Failure } from './client'
 
 type Language = 'de' | 'en'
 
@@ -97,6 +98,7 @@ function Modal({
   useEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
+    dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus()
     return () => dialog.close()
   }, [])
   const closeLabel = lang === 'de' ? 'Schließen' : 'Close'
@@ -165,19 +167,130 @@ export const Markdown = memo(function Markdown({ text, lang }: { text: string; l
 
 const translator = (lang: Language) => (de: string, en: string) => (lang === 'de' ? de : en)
 
+export function MessageModal({
+  action,
+  message,
+  current,
+  running,
+  lang,
+  onClose,
+  onConfirm,
+}: {
+  action: 'edit' | 'delete'
+  message: Message
+  current?: Message
+  running: boolean
+  lang: Language
+  onClose: () => void
+  onConfirm: (text: string) => Promise<void>
+}) {
+  const t = translator(lang)
+  const edit = action === 'edit'
+  const [text, setText] = useState(message.text)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const conflict = running
+    ? t('Bitte warte auf die Antwort.', 'Wait for the response to finish.')
+    : current?.text !== message.text
+      ? t('Die Nachricht wurde inzwischen geändert oder gelöscht.', 'The message has changed or was deleted.')
+      : ''
+  const disabled = saving || !!conflict || (edit && (!text.trim() || text.trim() === message.text))
+  const title = edit ? t('Nachricht bearbeiten', 'Edit message') : t('Nachricht löschen?', 'Delete message?')
+  async function submit() {
+    if (disabled) return
+    setSaving(true)
+    setError('')
+    try {
+      await onConfirm(text)
+    } catch (e) {
+      setError(
+        e instanceof Failure
+          ? e.message
+          : t('Verbindung fehlgeschlagen. Bitte erneut versuchen.', 'Connection failed. Please try again.'),
+      )
+      setSaving(false)
+    }
+  }
+  return (
+    <Modal
+      title={title}
+      lang={lang}
+      close={() => {
+        if (!saving) onClose()
+      }}
+      variant="xe-message"
+    >
+      <div className="xe-body">
+        {edit ? (
+          <>
+            <textarea
+              data-autofocus
+              aria-label={title}
+              rows={5}
+              maxLength={40000}
+              value={text}
+              readOnly={saving}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  void submit()
+                }
+              }}
+            />
+            <p>{t('Bisherige Antworten bleiben unverändert.', 'Existing replies will stay unchanged.')}</p>
+          </>
+        ) : (
+          <>
+            <div className="xe-excerpt">{message.text || message.error}</div>
+            <p>{t('Alle anderen Nachrichten bleiben erhalten.', 'All other messages will be kept.')}</p>
+            {!!message.fileIds.length && (
+              <p className="xe-danger">
+                {t(
+                  'Anhänge, die nur zu dieser Nachricht gehören, werden ebenfalls gelöscht.',
+                  'Attachments used only by this message will also be deleted.',
+                )}
+              </p>
+            )}
+          </>
+        )}
+        {!saving && (conflict || error) && (
+          <p className="xe-danger" role="alert">
+            {conflict || error}
+          </p>
+        )}
+      </div>
+      <footer className="xe-bottom">
+        <button className="xe-btn" disabled={saving} onClick={onClose}>
+          {t('Abbrechen', 'Cancel')}
+        </button>
+        <button
+          className={'xe-btn ' + (edit ? 'xe-primary' : 'xe-destructive')}
+          disabled={disabled}
+          onClick={submit}
+        >
+          {edit ? t('Speichern', 'Save') : t('Endgültig löschen', 'Delete permanently')}
+        </button>
+      </footer>
+    </Modal>
+  )
+}
+
 export function SettingsModal({
   settings,
+  templatesOpen,
   status,
   onSave,
   onClose,
 }: {
   settings: Settings
+  templatesOpen: boolean
   status: Status
   onSave: (s: Settings) => void
   onClose: () => void
 }) {
   const [form, set] = useState(settings)
-  const [tab, setTab] = useState(0)
+  const [tab, setTab] = useState(templatesOpen ? 2 : 0)
   const [index, setIndex] = useState(0)
   const t = translator(form.lang)
   const templates = form.templates
@@ -421,6 +534,10 @@ export function SettingsModal({
   )
 }
 
+export function remaining(limit: Limit) {
+  return Math.max(0, Math.min(100, 100 - limit.usedPercent))
+}
+
 export function UsageModal({
   status,
   usage,
@@ -456,7 +573,7 @@ export function UsageModal({
             </p>
           )}
           {status.limits.map((limit, index) => {
-            const left = Math.max(0, Math.min(100, 100 - limit.usedPercent))
+            const left = remaining(limit)
             return (
               <div key={index} className="xe-meter" data-low={left <= 15}>
                 <div className="xe-between">

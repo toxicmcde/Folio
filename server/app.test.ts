@@ -242,6 +242,99 @@ test('A streamed answer is recoverable mid-turn; retries replace one answer and 
   assert.equal((await read(id)).messages.length, 4)
 })
 
+test('Only completed chats accept edits and deletions of their own messages', async (t) => {
+  const { api, create, read, send, turns } = await fixture(t)
+  const { id } = await create()
+  const { messages } = await send(id, 'Frage')
+  const path = 'chats/' + id + '/messages/'
+  const question = path + messages[0].id
+  const answer = path + messages[1].id
+  await api('PATCH', question, { text: 'Zu früh' }, 409)
+  await api('DELETE', answer, undefined, 409)
+  turns[0].finish('Antwort')
+  await setImmediate()
+  const before = await read(id)
+  await api('PATCH', answer, { text: 'Andere Antwort' }, 400)
+  for (const text of ['', ' \n ', 'x'.repeat(40001)]) await api('PATCH', question, { text }, 400)
+  await api('DELETE', path + 'bad-id', undefined, 400)
+  const foreign = 'chats/' + (await create()).id + '/messages/' + messages[0].id
+  await api('PATCH', foreign, { text: 'Andere Frage' }, 404)
+  await api('DELETE', foreign, undefined, 404)
+  assert.deepEqual(await read(id), before)
+})
+
+test('Editing preserves replies and drafts, updates search and supplies the new prompt on explicit retry', async (t) => {
+  const { api, create, read, send, turns, upload, restart } = await fixture(t)
+  const { id } = await create()
+  await send(id, 'Ursprünglich')
+  turns[0].finish('Unverändert')
+  await setImmediate()
+  const before = await upload(id)
+  const question = 'chats/' + id + '/messages/' + before.messages[0].id
+  const edited: Chat = await api('PATCH', question, { text: '  Korrigierte\nFrage  ' })
+  assert.equal(edited.title, 'Korrigierte Frage')
+  assert.deepEqual(edited.messages, [
+    { ...before.messages[0], text: 'Korrigierte\nFrage', edited: true },
+    before.messages[1],
+  ])
+  assert.deepEqual(edited.draft, before.draft)
+  assert.equal(turns.length, 1)
+  assert.deepEqual(await api('GET', 'chats?q=Urspr'), [])
+  assert.equal((await api('GET', 'chats?q=korrigiert'))[0].id, id)
+  await restart()
+  assert.deepEqual(await read(id), edited)
+  await send(id, '', true)
+  assert.ok(turns[1].prompt.includes('Korrigierte'))
+  assert.ok(!turns[1].prompt.includes('Ursprünglich'))
+  assert.ok(!turns[1].prompt.includes(source))
+  turns[1].finish('Neue Antwort')
+  await setImmediate()
+  await api('PATCH', 'chats/' + id, { title: 'Mein Titel' })
+  await api('PATCH', question, { text: 'Anderer Text' })
+  assert.equal((await read(id)).title, 'Mein Titel')
+  await api('DELETE', question)
+  assert.equal((await read(id)).title, 'Mein Titel')
+})
+
+test('Deleting a message removes its uploads and prevents a retry against an unrelated prompt', async (t) => {
+  const { api, create, read, upload, send, turns } = await fixture(t)
+  const { id } = await create()
+  await upload(id)
+  await send(id, 'Erste Frage')
+  turns[0].finish('Erste Antwort')
+  await setImmediate()
+  await send(id, 'Zweite Frage')
+  turns[1].finish('Zweite Antwort')
+  await setImmediate()
+  const before = await upload(id, { 'draft.md': 'Entwurf' })
+  const [q1, a1, q2, a2] = before.messages
+  const path = 'chats/' + id + '/messages/'
+  const edited = await api('PATCH', path + q1.id, { text: 'Neue Frage' })
+  assert.deepEqual(edited.files, before.files)
+  assert.deepEqual(edited.messages[0].fileIds, q1.fileIds)
+  assert.equal(edited.title, before.files[0].name)
+  await api('DELETE', path + a1.id)
+  const orphaned: Chat = await api('DELETE', path + q2.id)
+  assert.deepEqual(orphaned.messages, [edited.messages[0], { ...a2, promptDeleted: true }])
+  await send(id, '', true, 400)
+  assert.equal(turns.length, 2)
+  const remaining: Chat = await api('DELETE', path + q1.id)
+  assert.equal(remaining.title, '')
+  assert.deepEqual(remaining.files, [before.files[1]])
+  assert.deepEqual(remaining.draft, before.draft)
+  assert.equal(readdirSync('data/uploads').length, 2)
+  await api('GET', 'files/' + q1.fileIds[0] + '/content', undefined, 404)
+  await api('DELETE', path + q1.id, undefined, 404)
+  await api('DELETE', path + a2.id)
+  assert.deepEqual((await read(id)).messages, [])
+  const fresh = await send(id, 'Weiter')
+  assert.equal(fresh.title, 'draft.md')
+  assert.ok(!turns[2].prompt.includes(source))
+  assert.ok(turns[2].prompt.includes('Entwurf'))
+  turns[2].finish('Fertig')
+  await setImmediate()
+})
+
 test('Cancelling or deleting a chat aborts just its own job', async (t) => {
   const { api, create, read, turns, send } = await fixture(t)
   const a = await create(),

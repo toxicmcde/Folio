@@ -29,6 +29,12 @@ export type Message = {
   error?: string
   usage?: Usage
   trimmed?: boolean
+  edited?: boolean
+  promptDeleted?: boolean
+}
+export function canRetry(messages: Message[]): boolean {
+  const reply = messages.at(-1)
+  return reply?.role === 'assistant' && !reply.promptDeleted && messages.at(-2)?.role === 'user'
 }
 export type Summary = {
   id: string
@@ -40,6 +46,7 @@ export type Summary = {
   running: boolean
 }
 export type Chat = Summary & {
+  customTitle?: boolean
   model: string
   effort: string
   messages: Message[]

@@ -5,13 +5,14 @@ import serve from '@fastify/static'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { Chat, EventData, Message, Upload } from '../shared.ts'
+import { canRetry, type Chat, type EventData, type Message, type Upload } from '../shared.ts'
 import { Store, check, Problem } from './store.ts'
 import { readContent, readFile, removeFile, saveFile } from './files.ts'
 import { network } from './network.ts'
 import { Codex } from './codex.ts'
 
 const ttl = z.number().int().min(0).max(10080)
+const messageText = z.string().trim().max(40000)
 const options = z.object({ model: z.string().max(200), effort: z.string().max(50) })
 const settings = options.extend({
   theme: z.enum(['system', 'light', 'dark']),
@@ -25,6 +26,12 @@ const settings = options.extend({
 })
 function id(r: FastifyRequest) {
   return z.object({ id: z.uuid() }).parse(r.params).id
+}
+function suggestedTitle(chat: Chat) {
+  const first = chat.messages.find((m) => m.role === 'user')
+  if (!first) return ''
+  const file = chat.files.find((f) => first.fileIds.includes(f.id))
+  return (file?.name || first.text.replace(/\s+/g, ' ')).slice(0, 75)
 }
 function prepare(chat: Chat, lang: string) {
   const images: string[] = []
@@ -136,6 +143,28 @@ export async function buildApp(
     changed(chat.id)
     return chat
   }
+  function findMessage(req: FastifyRequest) {
+    const { id, mid } = z.object({ id: z.uuid(), mid: z.uuid() }).parse(req.params)
+    const chat = db.chat(id)
+    const index = chat.messages.findIndex((m) => m.id === mid)
+    check(index >= 0, 'Nachricht nicht gefunden.', 404)
+    return { chat, index, message: chat.messages[index] }
+  }
+  function updateHistory(chat: Chat, change: () => void, detached: string[] = []) {
+    check(!chat.running, 'Bitte warte auf die Antwort.', 409)
+    // Older chats did not record whether the title was set manually.
+    chat.customTitle ??= !!chat.title && chat.title !== suggestedTitle(chat)
+    change()
+    const removed = detached.filter(
+      (id) => !chat.draft.includes(id) && !chat.messages.some((m) => m.fileIds.includes(id)),
+    )
+    chat.files = chat.files.filter((f) => !removed.includes(f.id))
+    if (!chat.customTitle) chat.title = suggestedTitle(chat)
+    chat.updated = Date.now()
+    write(chat)
+    for (const id of removed) removeFile(id)
+    return chat
+  }
   const discard = (id: string) => {
     jobs.get(id)?.abort()
     jobs.delete(id)
@@ -186,6 +215,7 @@ export async function buildApp(
       .partial()
       .parse(req.body)
     if (minutes !== undefined) c.expires = minutes ? Date.now() + minutes * 60000 : null
+    if (patch.title !== undefined) c.customTitle = true
     return write({ ...c, ...patch })
   })
   app.delete('/api/chats/:id', async (req) => {
@@ -195,6 +225,30 @@ export async function buildApp(
   app.post('/api/chats/:id/cancel', async (req) => {
     jobs.get(id(req))?.abort()
     return { ok: true }
+  })
+  app.patch('/api/chats/:id/messages/:mid', async (req) => {
+    const { chat, message } = findMessage(req)
+    const { text } = z.object({ text: messageText.min(1) }).parse(req.body)
+    return updateHistory(chat, () => {
+      check(message.role === 'user', 'Nur eigene Nachrichten können bearbeitet werden.')
+      if (text !== message.text) {
+        message.text = text
+        message.edited = true
+      }
+    })
+  })
+  app.delete('/api/chats/:id/messages/:mid', async (req) => {
+    const { chat, index, message } = findMessage(req)
+    return updateHistory(
+      chat,
+      () => {
+        chat.messages.splice(index, 1)
+        const reply = chat.messages[index]
+        // Earlier questions can become adjacent to this reply after other deletions.
+        if (message.role === 'user' && reply?.role === 'assistant') reply.promptDeleted = true
+      },
+      message.fileIds,
+    )
   })
   let uploading = 0
   app.post('/api/chats/:id/files', async (req) => {
@@ -246,18 +300,13 @@ export async function buildApp(
   })
   app.delete('/api/files/:id', async (req) => {
     const { chat: c, upload: f } = db.owner(id(req))
-    check(!c.running, 'Bitte warte auf die Antwort.', 409)
-    c.draft = c.draft.filter((i) => i !== f.id)
-    c.files = c.files.filter((u) => u.id !== f.id)
-    for (const m of c.messages) m.fileIds = m.fileIds.filter((i) => i !== f.id)
-    write(c)
-    removeFile(f.id)
-    return c
+    return updateHistory(c, () => {
+      c.draft = c.draft.filter((i) => i !== f.id)
+      for (const m of c.messages) m.fileIds = m.fileIds.filter((i) => i !== f.id)
+    }, [f.id])
   })
   app.post('/api/chats/:id/send', async (req) => {
-    const body = options
-      .extend({ text: z.string().trim().max(40000), retry: z.boolean().optional() })
-      .parse(req.body)
+    const body = options.extend({ text: messageText, retry: z.boolean().optional() }).parse(req.body)
     const status = await codex.status()
     check(status.ready, status.error || 'Codex nicht angemeldet.', 409)
     const model = status.models.find((m) => m.id === body.model)
@@ -272,16 +321,12 @@ export async function buildApp(
     c.model = model.id
     c.effort = body.effort
     if (body.retry) {
-      check(c.messages.at(-1)?.role === 'assistant', 'Keine Antwort zum Wiederholen.')
+      check(canRetry(c.messages), 'Keine Antwort zum Wiederholen.')
       c.messages.pop()
     } else {
       check(body.text, 'Eine Nachricht fehlt.')
-      if (!c.title)
-        c.title = (c.files.find((f) => c.draft.includes(f.id))?.name || body.text.replace(/\s+/g, ' ')).slice(
-          0,
-          75,
-        )
       c.messages.push({ id: randomUUID(), text: body.text, fileIds: c.draft, role: 'user' })
+      if (!c.title) c.title = suggestedTitle(c)
       c.draft = []
     }
     const input = prepare(c, db.settings.lang)

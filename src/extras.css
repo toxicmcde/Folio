@@ -226,7 +226,8 @@ a.xe-btn:hover {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
-.xe-settings :is(input, select, textarea) {
+.xe-settings :is(input, select, textarea),
+.xe-message textarea {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -248,6 +249,28 @@ a.xe-btn:hover {
 .xe-settings textarea {
   resize: vertical;
   min-height: 92px;
+}
+.xe-message .xe-body {
+  padding-top: 6px;
+}
+.xe-message textarea {
+  display: block;
+  width: 100%;
+  font-size: 16px;
+  padding: 12px;
+  max-height: 45dvh;
+  resize: vertical;
+  margin-bottom: 12px;
+}
+.xe-excerpt {
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 23dvh;
+  overflow: auto;
 }
 .xe-switch {
   width: 100%;
@@ -592,6 +615,12 @@ a.xe-btn:hover {
   padding: 0.5em 1em;
   min-width: 5em;
   vertical-align: top;
+  overflow-wrap: break-word;
+}
+@media (max-width: 610px) {
+  .xe-table :is(th, td) {
+    padding-inline: 0.65em;
+  }
 }
 .xe-table th {
   background: var(--panel);
