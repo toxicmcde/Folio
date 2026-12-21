@@ -5,7 +5,8 @@ import { resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { buildApp } from './app.ts'
 import type { Codex } from './codex.ts'
-import type { Chat, EventData } from '../shared.ts'
+import { finishSetup, setupLanguage } from '../src/preferences.ts'
+import { standardTexts, type Settings, type Chat, type EventData } from '../shared.ts'
 
 const model = { model: 'mock', effort: 'medium' }
 const headers = { host: '127.0.0.1:3847', origin: 'http://127.0.0.1:3847', 'x-folio': '1' }
@@ -414,4 +415,45 @@ test('Client errors and failed turns never expose internal error messages', asyn
   await send(id, 'Test')
   await setImmediate()
   assert.equal((await read(id)).messages[1].error, 'errorCodex')
+})
+
+for (const lang of ['de', 'en'] as const) {
+  test(`Setup in ${lang} persists localized defaults and subsequent edits across restarts`, async (t) => {
+    const { api, restart, turns } = await fixture(t)
+    const initial: Settings = await api('GET', 'settings')
+    assert.equal(initial.setupComplete, false)
+    const draft = setupLanguage(initial, lang, {})
+    const proposal = finishSetup({ ...draft, ...model })
+    assert.deepEqual(await api('GET', 'settings'), initial)
+    await api('PUT', 'settings', proposal)
+    await restart()
+    const saved = await api('GET', 'settings')
+    assert.deepEqual(saved, { ...initial, ...model, ...standardTexts(lang), lang, setupComplete: true })
+    const edited = { ...saved, templates: [{ title: 'Math', text: '1 + 1' }], uploadPrompt: 'Study' }
+    await api('PUT', 'settings', finishSetup(edited))
+    await restart()
+    assert.deepEqual(await api('GET', 'settings'), edited)
+    assert.equal(turns.length, 0)
+  })
+}
+
+test('Setup can finish with automatic options and no texts when the catalog is unavailable', async (t) => {
+  const { api, mock, restart, turns } = await fixture(t)
+  mock.status = async () => ({ ready: false, models: [], limits: [], error: 'errorDisconnected' })
+  assert.deepEqual((await api('GET', 'status')).models, [])
+  const initial: Settings = await api('GET', 'settings')
+  const empty = finishSetup(initial, { templates: true, uploadPrompt: true })
+  await api('PUT', 'settings', { ...empty, templates: [{ title: '', text: '' }] }, 400)
+  assert.deepEqual(await api('GET', 'settings'), initial)
+  await api('PUT', 'settings', empty)
+  await restart()
+  assert.deepEqual(await api('GET', 'settings'), {
+    ...initial,
+    setupComplete: true,
+    model: '',
+    effort: '',
+    templates: [],
+    uploadPrompt: '',
+  })
+  assert.equal(turns.length, 0)
 })

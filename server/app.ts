@@ -25,6 +25,7 @@ const ttl = z.number().int().min(0).max(10080)
 const messageText = z.string().trim().max(40000)
 const options = z.object({ model: z.string().max(200), effort: z.string().max(50) })
 const settings = options.extend({
+  setupComplete: z.boolean(),
   theme: z.enum(['system', 'light', 'dark']),
   lang: z.enum(['de', 'en']),
   ttl,

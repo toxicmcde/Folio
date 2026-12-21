@@ -16,6 +16,7 @@ export type Status = { ready: boolean; error?: ErrorCode; models: Model[]; limit
 export type Usage = { input: number; output: number; total: number; context: number | null }
 export type Upload = { id: string; name: string; size: number; kind: 'image' | 'text'; mime: string }
 export type Settings = {
+  setupComplete: boolean
   theme: 'light' | 'dark' | 'system'
   lang: Language
   model: string
@@ -78,6 +79,7 @@ export function standardTexts(lang: Language) {
 }
 
 export const defaults: Settings = {
+  setupComplete: false,
   lang: 'de',
   theme: 'system',
   model: '',

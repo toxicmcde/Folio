@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { defaults, standardTexts } from '../shared.ts'
-import { changeLanguage } from '../src/preferences.ts'
+import { changeLanguage, setupLanguage, finishSetup } from '../src/preferences.ts'
 
 const custom = {
   ...defaults,
@@ -28,4 +28,27 @@ test('Only selected sections are replaced, in the chosen language', () => {
   }
   assert.equal(custom.templates[0].title, 'Custom')
   assert.equal(custom.uploadPrompt, 'My upload instructions')
+})
+
+test('First setup localizes untouched suggestions and keeps edits across back navigation', () => {
+  const en = setupLanguage(defaults, 'en', {})
+  assert.equal(en.templates[0].title, 'Analyze file')
+  assert.match(en.uploadPrompt, /^Analyze/)
+  const edited = { ...en, templates: custom.templates }
+  const de = setupLanguage(edited, 'de', { templates: true })
+  assert.equal(de.uploadPrompt, defaults.uploadPrompt)
+  assert.deepEqual(de.templates, custom.templates)
+  assert.deepEqual(finishSetup(de, { uploadPrompt: true }), { ...de, setupComplete: true, uploadPrompt: '' })
+  assert.deepEqual(finishSetup(de, { templates: true }), { ...de, setupComplete: true, templates: [] })
+  assert.equal(defaults.setupComplete, false)
+  assert.equal(defaults.templates[0].title, 'Datei analysieren')
+})
+
+test('Reopening setup leaves the saved snapshot intact even if replacements are staged', () => {
+  const saved = finishSetup(custom)
+  const before = structuredClone(saved)
+  const draft = changeLanguage(saved, 'en', { templates: true, uploadPrompt: true })
+  assert.deepEqual(draft, { ...saved, ...standardTexts('en'), lang: 'en' })
+  assert.deepEqual(saved, before)
+  assert.deepEqual(finishSetup({ ...saved, model: 'new' }), { ...before, model: 'new' })
 })
