@@ -666,3 +666,13 @@ a.xe-btn:hover {
 [data-theme='dark'] .xe-code :is(.hljs-title, .hljs-section) {
   color: #d7adff;
 }
+
+.xe-settings.xe-choices {
+  height: auto;
+  padding-top: 0;
+  gap: 12px;
+}
+.xe-settings .xe-link {
+  white-space: normal;
+  text-align: left;
+}

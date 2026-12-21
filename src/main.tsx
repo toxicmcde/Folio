@@ -423,14 +423,10 @@ function App() {
     }
   }
   async function save(s: Preferences) {
-    try {
-      setSettings(await api<Preferences>('settings', 'PUT', s))
-      if (!chat) {
-        setLifetime(undefined)
-        overrideOptions(undefined)
-      }
-    } catch (e) {
-      report(e)
+    setSettings(await api<Preferences>('settings', 'PUT', s))
+    if (!chat) {
+      setLifetime(undefined)
+      overrideOptions(undefined)
     }
     close()
   }

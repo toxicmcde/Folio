@@ -218,4 +218,18 @@ export const en = {
   skipped: '[Skipped files: {count}]',
   omitted: '[Embedded media omitted]',
   limitName: 'Limit {n}',
+
+  changeLanguage: 'Change language',
+  languageHelp: 'Which texts would you like to use in the new language?',
+  keep: 'Keep',
+  useDefaults: 'Replace with defaults',
+  resetTemplates: 'Reset all templates',
+  resetPrompt: 'Reset upload instructions',
+  replaceTemplates:
+    'The default templates will replace the entire list. This removes all custom and edited templates.',
+  replacePrompt:
+    'The default instructions will replace your current upload instructions, including any edits.',
+  copyPrompt: 'The template text will replace your current upload instructions, including any edits.',
+  replace: 'Replace',
+  apply: 'Apply',
 }

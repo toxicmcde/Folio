@@ -23,6 +23,7 @@ import hljs from 'highlight.js/lib/common'
 import './extras.css'
 import type { Limit, Message, Settings, Status, Upload, Usage } from '../shared'
 import { errorText } from '../shared'
+import { changeLanguage } from './preferences'
 import { failure } from './client'
 
 import { translator, effortName, type Language } from './i18n'
@@ -96,6 +97,7 @@ function Modal({
   return (
     <dialog
       ref={ref}
+      lang={lang}
       className={'xe-modal ' + variant}
       aria-labelledby={id}
       onCancel={(e) => {
@@ -252,6 +254,81 @@ export function MessageModal({
   )
 }
 
+type TextChoice =
+  | { kind: 'language'; lang: Language }
+  | { kind: 'templates' | 'uploadPrompt' }
+  | { kind: 'copy'; text: string }
+
+function TextDialog({
+  form,
+  choice,
+  close,
+  apply,
+}: {
+  form: Settings
+  choice: TextChoice
+  close: () => void
+  apply: (next: Settings) => void
+}) {
+  const language = choice.kind === 'language'
+  const lang = language ? choice.lang : form.lang
+  const t = translator(lang)
+  const [templates, setTemplates] = useState(choice.kind === 'templates')
+  const [uploadPrompt, setPrompt] = useState(choice.kind === 'uploadPrompt')
+  const replacing = templates || uploadPrompt || choice.kind === 'copy'
+  const title = language
+    ? t('changeLanguage')
+    : templates
+      ? t('resetTemplates')
+      : uploadPrompt
+        ? t('resetPrompt')
+        : t('fromTemplate')
+  function select(label: string, value: boolean, set: (value: boolean) => void) {
+    return (
+      <label>
+        {label}
+        <select value={value ? 'replace' : 'keep'} onChange={(e) => set(e.target.value === 'replace')}>
+          <option value="keep">{t('keep')}</option>
+          <option value="replace">{t('useDefaults')}</option>
+        </select>
+      </label>
+    )
+  }
+  return (
+    <Modal title={title} lang={lang} close={close}>
+      <div className="xe-body xe-settings xe-choices">
+        {language && (
+          <>
+            <p>{t('languageHelp')}</p>
+            {select(t('templates'), templates, setTemplates)}
+            {select(t('uploadPrompt'), uploadPrompt, setPrompt)}
+          </>
+        )}
+        {templates && <p className="xe-danger">{t('replaceTemplates')}</p>}
+        {uploadPrompt && <p className="xe-danger">{t('replacePrompt')}</p>}
+        {choice.kind === 'copy' && <p className="xe-danger">{t('copyPrompt')}</p>}
+      </div>
+      <footer className="xe-bottom">
+        <button className="xe-btn" onClick={close}>
+          {t('cancel')}
+        </button>
+        <button
+          className={'xe-btn ' + (replacing ? 'xe-destructive' : 'xe-primary')}
+          onClick={() =>
+            apply(
+              choice.kind === 'copy'
+                ? { ...form, uploadPrompt: choice.text }
+                : changeLanguage(form, lang, { templates, uploadPrompt }),
+            )
+          }
+        >
+          {t(replacing ? 'replace' : 'apply')}
+        </button>
+      </footer>
+    </Modal>
+  )
+}
+
 export function SettingsModal({
   settings,
   templatesOpen,
@@ -262,10 +339,23 @@ export function SettingsModal({
   settings: Settings
   templatesOpen: boolean
   status: Status
-  onSave: (s: Settings) => void
+  onSave: (s: Settings) => Promise<void>
   onClose: () => void
 }) {
   const [form, set] = useState(settings)
+  const [choice, choose] = useState<TextChoice>()
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  async function submit() {
+    setSaving(true)
+    setSaveError('')
+    try {
+      await onSave(form)
+    } catch (e) {
+      setSaveError(failure(e))
+      setSaving(false)
+    }
+  }
   const [tab, setTab] = useState(templatesOpen ? 2 : 0)
   const [index, setIndex] = useState(0)
   const t = translator(form.lang)
@@ -297,15 +387,33 @@ export function SettingsModal({
   const defaultLabel = t('automatic')
   const newLabel = t('newTemplate')
   return (
-    <Modal title={t('settings')} lang={form.lang} close={onClose}>
-      <nav className="xe-nav">
+    <Modal
+      title={t('settings')}
+      lang={form.lang}
+      close={() => {
+        if (!saving) onClose()
+      }}
+    >
+      {choice && (
+        <TextDialog
+          form={form}
+          choice={choice}
+          close={() => choose(undefined)}
+          apply={(next) => {
+            if (next.templates !== templates) setIndex(0)
+            set(next)
+            choose(undefined)
+          }}
+        />
+      )}
+      <nav className="xe-nav" inert={saving}>
         {tabs.map((name, i) => (
           <button key={i} aria-pressed={tab === i} onClick={() => setTab(i)}>
             {name}
           </button>
         ))}
       </nav>
-      <div className="xe-body xe-settings">
+      <div className="xe-body xe-settings" inert={saving} key={tab}>
         {tab === 0 && (
           <>
             <div>
@@ -326,7 +434,10 @@ export function SettingsModal({
             <div className="xe-grid">
               <label>
                 {t('language')}
-                <select value={form.lang} onChange={(e) => update({ lang: e.target.value as Language })}>
+                <select
+                  value={form.lang}
+                  onChange={(e) => choose({ kind: 'language', lang: e.target.value as Language })}
+                >
                   <option value="de">{t('german')}</option>
                   <option value="en">{t('english')}</option>
                 </select>
@@ -394,7 +505,11 @@ export function SettingsModal({
                 {t('fromTemplate')}
                 <select
                   value=""
-                  onChange={(e) => update({ uploadPrompt: templates[Number(e.target.value)].text })}
+                  onChange={(e) => {
+                    const text = templates[Number(e.target.value)].text
+                    if (form.uploadPrompt) choose({ kind: 'copy', text })
+                    else update({ uploadPrompt: text })
+                  }}
                 >
                   <option value="" disabled>
                     {t('chooseTemplate')}
@@ -407,6 +522,9 @@ export function SettingsModal({
                 </select>
               </label>
             )}
+            <button className="xe-link" onClick={() => choose({ kind: 'uploadPrompt' })}>
+              {t('resetPrompt')}
+            </button>
           </>
         )}
         {tab === 2 && (
@@ -457,19 +575,22 @@ export function SettingsModal({
             ) : (
               <p>{t('emptyTemplates')}</p>
             )}
+            <button className="xe-link" onClick={() => choose({ kind: 'templates' })}>
+              {t('resetTemplates')}
+            </button>
           </>
         )}
       </div>
       <footer className="xe-bottom">
-        {error && (
+        {(error || saveError) && (
           <span role="alert" className="xe-danger">
-            {error}
+            {error || errorText(form.lang, saveError)}
           </span>
         )}
-        <button className="xe-btn" onClick={onClose}>
+        <button className="xe-btn" disabled={saving} onClick={onClose}>
           {t('cancel')}
         </button>
-        <button className="xe-btn xe-primary" disabled={!!error} onClick={() => onSave(form)}>
+        <button className="xe-btn xe-primary" disabled={!!error || saving} onClick={submit}>
           {t('save')}
         </button>
       </footer>

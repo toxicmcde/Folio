@@ -219,4 +219,18 @@ export const de = {
   skipped: '[Übersprungene Dateien: {count}]',
   omitted: '[Eingebettete Mediendaten ausgelassen]',
   limitName: 'Limit {n}',
+
+  changeLanguage: 'Sprache ändern',
+  languageHelp: 'Welche Texte möchtest du in der neuen Sprache verwenden?',
+  keep: 'Beibehalten',
+  useDefaults: 'Durch Standardtexte ersetzen',
+  resetTemplates: 'Alle Vorlagen zurücksetzen',
+  resetPrompt: 'Upload-Anweisung zurücksetzen',
+  replaceTemplates:
+    'Die Standardvorlagen ersetzen die gesamte Liste. Eigene und bearbeitete Vorlagen werden dabei entfernt.',
+  replacePrompt:
+    'Die Standardanweisung ersetzt deine bisherige Upload-Anweisung einschließlich aller Änderungen.',
+  copyPrompt: 'Der Vorlagentext ersetzt deine bisherige Upload-Anweisung einschließlich aller Änderungen.',
+  replace: 'Ersetzen',
+  apply: 'Übernehmen',
 }
