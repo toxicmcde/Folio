@@ -233,4 +233,25 @@ export const de = {
   copyPrompt: 'Der Vorlagentext ersetzt deine bisherige Upload-Anweisung einschließlich aller Änderungen.',
   replace: 'Ersetzen',
   apply: 'Übernehmen',
+
+  setup: 'Folio einrichten',
+  reopen: 'Einrichtung erneut öffnen',
+  unsaved: 'Speichere oder verwirf deine Änderungen, bevor du die Einrichtung erneut öffnest.',
+  setupStep: 'Schritt {step} von 3',
+  setupGeneral: 'Sprache und Modell',
+  setupIntro:
+    'Wähle die Sprache und die Vorgaben für neue Chats. Du kannst sie später in den Einstellungen ändern.',
+  setupOffline:
+    'Codex ist nicht angemeldet oder die Modellliste ist nicht verfügbar. Wähle „Automatisch“ und ändere Modell und Denkstufe später in den Einstellungen.',
+  setupTemplates:
+    'Wähle eine Vorlage aus, um sie zu prüfen oder zu bearbeiten. Du kannst auch eigene Vorlagen hinzufügen.',
+  skipTemplates: 'Ohne Vorlagen starten',
+  skipPrompt: 'Ohne Upload-Anweisung starten',
+  setupUpload: 'Upload-Anweisung',
+  next: 'Weiter',
+  back: 'Zurück',
+  finish: 'Abschließen',
+  retry: 'Erneut versuchen',
+  settingsConflict:
+    'Die Einstellungen wurden in der Zwischenzeit geändert. Öffne sie erneut, um die aktuellen Werte zu sehen.',
 }

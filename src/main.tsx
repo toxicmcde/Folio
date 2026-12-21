@@ -57,6 +57,7 @@ import './main.css'
 type MessageAction = { action: 'edit' | 'delete'; message: Message }
 type Modal =
   | 'settings'
+  | 'setup'
   | 'templates'
   | 'files'
   | 'usage'
@@ -115,6 +116,32 @@ function Dialog({
 }
 
 function App() {
+  const session = useSession()
+  const { settings, loaded, loadError, updateSettings, saveSettings, status } = session
+  if (!loaded) {
+    const lang = navigator.language.startsWith('de') ? 'de' : 'en'
+    const t = translator(lang)
+    return (
+      <div className="xe-startup" role="status" lang={lang}>
+        {loadError ? (
+          <>
+            <p>{errorText(lang, loadError)}</p>
+            <button className="xe-btn" onClick={updateSettings}>
+              {t('retry')}
+            </button>
+          </>
+        ) : (
+          <LoaderCircle aria-label={t('loading')} className="spin" />
+        )}
+      </div>
+    )
+  }
+  if (!settings.setupComplete)
+    return <SettingsModal setup settings={settings} status={status} onSave={saveSettings} />
+  return <ChatApp session={session} />
+}
+
+function ChatApp({ session }: { session: ReturnType<typeof useSession> }) {
   const {
     chats,
     chat,
@@ -126,11 +153,11 @@ function App() {
     refresh,
     syncChat,
     updateStatus,
-    setSettings,
+    saveSettings,
     notice,
     setNotice,
     report,
-  } = useSession()
+  } = session
   const { lang } = settings
   const t = translator(lang)
   const [side, toggleSide] = useState(!mobile())
@@ -423,7 +450,7 @@ function App() {
     }
   }
   async function save(s: Preferences) {
-    setSettings(await api<Preferences>('settings', 'PUT', s))
+    await saveSettings(s)
     if (!chat) {
       setLifetime(undefined)
       overrideOptions(undefined)
@@ -863,12 +890,15 @@ function App() {
           onConfirm={(value) => changeMessage(modal, value)}
         />
       )}
-      {(modal === 'settings' || modal === 'templates') && (
+      {(modal === 'settings' || modal === 'templates' || modal === 'setup') && (
         <SettingsModal
+          key={modal}
+          setup={modal === 'setup'}
+          onSetup={() => show('setup')}
           settings={settings}
           templatesOpen={modal === 'templates'}
           status={status}
-          onClose={close}
+          onClose={modal === 'setup' ? () => show('settings') : close}
           onSave={save}
         />
       )}

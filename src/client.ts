@@ -34,6 +34,9 @@ export function useSession() {
   const [chats, setChats] = useState<Summary[]>([])
   const [chat, setChat] = useState<Chat | null>(null)
   const [settings, setSettings] = useState(defaults)
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const settingsVersion = useRef(0)
   const [socketOpen, setSocketOpen] = useState(false)
   const [statusAvailable, setStatusAvailable] = useState(false)
   const [status, setStatus] = useState<Status>({ ready: false, models: [], limits: [] })
@@ -91,11 +94,29 @@ export function useSession() {
       setStatus(data)
       setStatusAvailable(true)
     } catch {
-      if (n === statusVersion.current) setStatusAvailable(false)
+      if (n !== statusVersion.current) return
+      setStatusAvailable(false)
+      setStatus({ ready: false, models: [], limits: [], error: 'errorDisconnected' })
     }
   }
-  function updateSettings() {
-    api<Settings>('settings').then(setSettings).catch(report)
+  async function updateSettings() {
+    const n = ++settingsVersion.current
+    try {
+      const current = await api<Settings>('settings')
+      if (n !== settingsVersion.current) return
+      setSettings(current)
+      setLoaded(true)
+      setLoadError('')
+    } catch (e) {
+      if (n !== settingsVersion.current) return
+      setLoadError(failure(e))
+      report(e)
+    }
+  }
+  async function saveSettings(value: Settings) {
+    const saved = await api<Settings>('settings', 'PUT', value)
+    settingsVersion.current++
+    setSettings(saved)
   }
   useEffect(() => {
     if (!notice) return
@@ -199,7 +220,10 @@ export function useSession() {
     refresh,
     syncChat,
     updateStatus,
-    setSettings,
+    loaded,
+    loadError,
+    updateSettings,
+    saveSettings,
     notice: notice instanceof Failure ? errorText(settings.lang, notice.message) : notice,
     setNotice,
     report,

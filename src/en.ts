@@ -232,4 +232,22 @@ export const en = {
   copyPrompt: 'The template text will replace your current upload instructions, including any edits.',
   replace: 'Replace',
   apply: 'Apply',
+
+  setup: 'Set up Folio',
+  reopen: 'Reopen setup',
+  unsaved: 'Save or discard your changes before reopening setup.',
+  setupStep: 'Step {step} of 3',
+  setupGeneral: 'Language and model',
+  setupIntro: 'Choose your language and defaults for new chats. You can change them later in Settings.',
+  setupOffline:
+    'Codex is signed out or the model list is unavailable. Choose Automatic now and change the model and reasoning effort later in Settings.',
+  setupTemplates: 'Select a template to review or edit it. You can also add your own templates.',
+  skipTemplates: 'Start without templates',
+  skipPrompt: 'Start without upload instructions',
+  setupUpload: 'Upload instructions',
+  next: 'Next',
+  back: 'Back',
+  finish: 'Finish',
+  retry: 'Try again',
+  settingsConflict: 'Settings have changed. Reopen them to see the latest values.',
 }

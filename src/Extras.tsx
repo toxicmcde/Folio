@@ -23,7 +23,7 @@ import hljs from 'highlight.js/lib/common'
 import './extras.css'
 import type { Limit, Message, Settings, Status, Upload, Usage } from '../shared'
 import { errorText } from '../shared'
-import { changeLanguage } from './preferences'
+import { changeLanguage, finishSetup, setupLanguage, type TextSections } from './preferences'
 import { failure } from './client'
 
 import { translator, effortName, type Language } from './i18n'
@@ -82,7 +82,7 @@ function Modal({
   title: string
   children: ReactNode
   lang: Language
-  close: () => void
+  close?: () => void
   variant?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -102,24 +102,30 @@ function Modal({
       aria-labelledby={id}
       onCancel={(e) => {
         e.preventDefault()
-        close()
+        e.stopPropagation()
+        close?.()
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) close()
+        if (e.target === e.currentTarget) close?.()
       }}
     >
       <div className="xe-wrap">
         <header className="xe-head">
-          <h2 id={id}>{title}</h2>
-          <button
-            type="button"
-            className="xe-icon"
-            onClick={close}
-            title={closeLabel}
-            aria-label={closeLabel}
-          >
-            <X size={19} />
-          </button>
+          <h2 id={id}>
+            {variant === 'xe-setup' && <img src="/folio.svg" alt="" />}
+            {title}
+          </h2>
+          {close && (
+            <button
+              type="button"
+              className="xe-icon"
+              onClick={close}
+              title={closeLabel}
+              aria-label={closeLabel}
+            >
+              <X size={19} />
+            </button>
+          )}
         </header>
         {children}
       </div>
@@ -329,20 +335,48 @@ function TextDialog({
   )
 }
 
+const tabs = ['general', 'uploads', 'templates'] as const
+const steps = [
+  { tab: 'general', title: 'setupGeneral' },
+  { tab: 'templates', title: 'templates' },
+  { tab: 'uploads', title: 'setupUpload' },
+] as const
+
 export function SettingsModal({
   settings,
-  templatesOpen,
+  templatesOpen = false,
+  setup = false,
+  onSetup,
   status,
   onSave,
   onClose,
 }: {
   settings: Settings
-  templatesOpen: boolean
+  templatesOpen?: boolean
+  setup?: boolean
+  onSetup?: () => void
   status: Status
   onSave: (s: Settings) => Promise<void>
-  onClose: () => void
+  onClose?: () => void
 }) {
-  const [form, set] = useState(settings)
+  const [initial] = useState(settings)
+  const [form, set] = useState(initial)
+  const fresh = !initial.setupComplete
+  const baseline = useMemo(() => JSON.stringify(initial), [initial])
+  const conflict = useMemo(() => baseline !== JSON.stringify(settings), [baseline, settings])
+  const dirty = useMemo(() => !setup && baseline !== JSON.stringify(form), [setup, baseline, form])
+  const [skip, setSkip] = useState<TextSections>({})
+  const edited = useRef<TextSections>({})
+  const [step, setStep] = useState(0)
+  const stepHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (setup) stepHeading.current?.focus()
+  }, [setup, step])
+  function language(lang: Language) {
+    if (!fresh) return choose({ kind: 'language', lang })
+    setIndex(0)
+    set(setupLanguage(form, lang, edited.current))
+  }
   const [choice, choose] = useState<TextChoice>()
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -350,13 +384,14 @@ export function SettingsModal({
     setSaving(true)
     setSaveError('')
     try {
-      await onSave(form)
+      await onSave(setup ? finishSetup(form, skip) : form)
     } catch (e) {
       setSaveError(failure(e))
       setSaving(false)
     }
   }
-  const [tab, setTab] = useState(templatesOpen ? 2 : 0)
+  const [section, setTab] = useState<(typeof tabs)[number]>(templatesOpen ? 'templates' : 'general')
+  const tab = setup ? steps[step].tab : section
   const [index, setIndex] = useState(0)
   const t = translator(form.lang)
   const templates = form.templates
@@ -364,7 +399,11 @@ export function SettingsModal({
   const model =
     status.models.find((m) => (form.model ? m.id === form.model : m.isDefault)) ??
     (!form.model ? status.models[0] : undefined)
-  const update = (patch: Partial<Settings>) => set((prev) => ({ ...prev, ...patch }))
+  function update(patch: Partial<Settings>) {
+    if ('templates' in patch) edited.current.templates = true
+    if ('uploadPrompt' in patch) edited.current.uploadPrompt = true
+    set((prev) => ({ ...prev, ...patch }))
+  }
   function editTemplate(patch: Partial<Settings['templates'][number]>) {
     update({ templates: templates.map((row, i) => (i === index ? { ...row, ...patch } : row)) })
   }
@@ -381,18 +420,20 @@ export function SettingsModal({
     { value: 'light', label: t('light'), Icon: Sun },
     { value: 'dark', label: t('dark'), Icon: Moon },
   ] as const
-  const tabs = [t('general'), t('uploads'), t('templates')]
   const invalid = templates.findIndex((row) => !row.title.trim() || !row.text.trim())
-  const error = invalid >= 0 ? t('invalidTemplate', { number: invalid + 1 }) : ''
+  const error = conflict
+    ? t('settingsConflict')
+    : !skip.templates && invalid >= 0
+      ? t('invalidTemplate', { number: invalid + 1 })
+      : ''
   const defaultLabel = t('automatic')
   const newLabel = t('newTemplate')
   return (
     <Modal
-      title={t('settings')}
+      title={t(setup ? 'setup' : 'settings')}
       lang={form.lang}
-      close={() => {
-        if (!saving) onClose()
-      }}
+      variant={setup ? 'xe-setup' : ''}
+      close={saving ? undefined : onClose}
     >
       {choice && (
         <TextDialog
@@ -401,58 +442,74 @@ export function SettingsModal({
           close={() => choose(undefined)}
           apply={(next) => {
             if (next.templates !== templates) setIndex(0)
+            if (choice.kind === 'copy') edited.current.uploadPrompt = true
+            if (choice.kind === 'templates' || choice.kind === 'uploadPrompt')
+              edited.current[choice.kind] = false
             set(next)
             choose(undefined)
           }}
         />
       )}
-      <nav className="xe-nav" inert={saving}>
-        {tabs.map((name, i) => (
-          <button key={i} aria-pressed={tab === i} onClick={() => setTab(i)}>
-            {name}
-          </button>
-        ))}
-      </nav>
+      {setup ? (
+        <div className="xe-step">
+          <h3 ref={stepHeading} tabIndex={-1}>
+            {t(steps[step].title)}
+          </h3>
+          <small>{t('setupStep', { step: step + 1 })}</small>
+          <progress value={step + 1} max={steps.length} aria-label={t('setupStep', { step: step + 1 })} />
+        </div>
+      ) : (
+        <nav className="xe-nav" inert={saving}>
+          {tabs.map((name) => (
+            <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>
+              {t(name)}
+            </button>
+          ))}
+        </nav>
+      )}
       <div className="xe-body xe-settings" inert={saving} key={tab}>
-        {tab === 0 && (
+        {tab === 'general' && (
           <>
-            <div>
-              <div className="xe-label">{t('appearance')}</div>
-              <div className="xe-themes">
-                {themes.map(({ value, label, Icon }) => (
-                  <button
-                    key={value}
-                    aria-pressed={form.theme === value}
-                    onClick={() => update({ theme: value })}
-                  >
-                    <Icon size={16} />
-                    {label}
-                  </button>
-                ))}
+            {setup ? (
+              <p>{t(status.ready && status.models.length ? 'setupIntro' : 'setupOffline')}</p>
+            ) : (
+              <div>
+                <div className="xe-label">{t('appearance')}</div>
+                <div className="xe-themes">
+                  {themes.map(({ value, label, Icon }) => (
+                    <button
+                      key={value}
+                      aria-pressed={form.theme === value}
+                      onClick={() => update({ theme: value })}
+                    >
+                      <Icon size={16} />
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-            <div className="xe-grid">
+            )}
+            <div className={setup ? undefined : 'xe-grid'}>
               <label>
                 {t('language')}
-                <select
-                  value={form.lang}
-                  onChange={(e) => choose({ kind: 'language', lang: e.target.value as Language })}
-                >
+                <select value={form.lang} onChange={(e) => language(e.target.value as Language)}>
                   <option value="de">{t('german')}</option>
                   <option value="en">{t('english')}</option>
                 </select>
               </label>
-              <label>
-                {t('deleteNewChats')}
-                <select value={form.ttl} onChange={(e) => update({ ttl: Number(e.target.value) })}>
-                  <option value={0}>{t('manual')}</option>
-                  <option value={15}>{t('afterMinutes')}</option>
-                  <option value={60}>{t('afterHour')}</option>
-                  <option value={360}>{t('afterHours')}</option>
-                  <option value={1440}>{t('afterDay')}</option>
-                  <option value={10080}>{t('afterWeek')}</option>
-                </select>
-              </label>
+              {!setup && (
+                <label>
+                  {t('deleteNewChats')}
+                  <select value={form.ttl} onChange={(e) => update({ ttl: Number(e.target.value) })}>
+                    <option value={0}>{t('manual')}</option>
+                    <option value={15}>{t('afterMinutes')}</option>
+                    <option value={60}>{t('afterHour')}</option>
+                    <option value={360}>{t('afterHours')}</option>
+                    <option value={1440}>{t('afterDay')}</option>
+                    <option value={10080}>{t('afterWeek')}</option>
+                  </select>
+                </label>
+              )}
             </div>
             <div className="xe-grid">
               <label>
@@ -485,99 +542,136 @@ export function SettingsModal({
                 </select>
               </label>
             </div>
-            <p>{t('newChatDefaults')}</p>
+            {!setup && (
+              <div>
+                <p>{t('newChatDefaults')}</p>
+                <button className="xe-btn xe-reopen" disabled={dirty || conflict} onClick={onSetup}>
+                  {t('reopen')}
+                </button>
+                {dirty && <p>{t('unsaved')}</p>}
+              </div>
+            )}
           </>
         )}
-        {tab === 1 && (
+        {tab === 'uploads' && (
           <>
             <p>{t('uploadHelp')}</p>
-            <label>
-              {t('uploadPrompt')}
-              <textarea
-                rows={6}
-                value={form.uploadPrompt}
-                maxLength={8000}
-                onChange={(e) => update({ uploadPrompt: e.target.value })}
-              />
-            </label>
-            {!!templates.length && (
-              <label>
-                {t('fromTemplate')}
-                <select
-                  value=""
-                  onChange={(e) => {
-                    const text = templates[Number(e.target.value)].text
-                    if (form.uploadPrompt) choose({ kind: 'copy', text })
-                    else update({ uploadPrompt: text })
-                  }}
-                >
-                  <option value="" disabled>
-                    {t('chooseTemplate')}
-                  </option>
-                  {templates.map((row, i) => (
-                    <option value={i} key={i}>
-                      {row.title || newLabel}
-                    </option>
-                  ))}
-                </select>
+            {fresh && (
+              <label className="xe-skip">
+                <input
+                  type="checkbox"
+                  checked={!!skip.uploadPrompt}
+                  onChange={(e) => setSkip({ ...skip, uploadPrompt: e.target.checked })}
+                />
+                {t('skipPrompt')}
               </label>
             )}
-            <button className="xe-link" onClick={() => choose({ kind: 'uploadPrompt' })}>
-              {t('resetPrompt')}
-            </button>
-          </>
-        )}
-        {tab === 2 && (
-          <>
-            <div className="xe-row">
-              {!!template && (
-                <select
-                  aria-label={t('template')}
-                  value={index}
-                  onChange={(e) => setIndex(Number(e.target.value))}
-                >
-                  {templates.map((row, i) => (
-                    <option key={i} value={i}>
-                      {row.title || newLabel}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button className="xe-btn" disabled={templates.length >= 40} onClick={addTemplate}>
-                <Plus size={15} />
-                {newLabel}
-              </button>
-            </div>
-            {template ? (
+            {!skip.uploadPrompt && (
               <>
                 <label>
-                  {t('title')}
-                  <input
-                    maxLength={80}
-                    value={template.title}
-                    onChange={(e) => editTemplate({ title: e.target.value })}
-                  />
-                </label>
-                <label>
-                  {t('templateText')}
+                  {t('uploadPrompt')}
                   <textarea
                     rows={6}
+                    value={form.uploadPrompt}
                     maxLength={8000}
-                    value={template.text}
-                    onChange={(e) => editTemplate({ text: e.target.value })}
+                    onChange={(e) => update({ uploadPrompt: e.target.value })}
                   />
                 </label>
-                <button className="xe-link xe-danger" onClick={removeTemplate}>
-                  <Trash2 size={15} />
-                  {t('deleteTemplate')}
+                {!skip.templates && !!templates.length && (
+                  <label>
+                    {t('fromTemplate')}
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const text = templates[Number(e.target.value)].text
+                        if (form.uploadPrompt) choose({ kind: 'copy', text })
+                        else update({ uploadPrompt: text })
+                      }}
+                    >
+                      <option value="" disabled>
+                        {t('chooseTemplate')}
+                      </option>
+                      {templates.map((row, i) => (
+                        <option value={i} key={i}>
+                          {row.title || newLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <button className="xe-link" onClick={() => choose({ kind: 'uploadPrompt' })}>
+                  {t('resetPrompt')}
                 </button>
               </>
-            ) : (
-              <p>{t('emptyTemplates')}</p>
             )}
-            <button className="xe-link" onClick={() => choose({ kind: 'templates' })}>
-              {t('resetTemplates')}
-            </button>
+          </>
+        )}
+        {tab === 'templates' && (
+          <>
+            {setup && <p>{t('setupTemplates')}</p>}
+            {fresh && (
+              <label className="xe-skip">
+                <input
+                  type="checkbox"
+                  checked={!!skip.templates}
+                  onChange={(e) => setSkip({ ...skip, templates: e.target.checked })}
+                />
+                {t('skipTemplates')}
+              </label>
+            )}
+            {!skip.templates && (
+              <>
+                <div className="xe-row">
+                  {!!template && (
+                    <select
+                      aria-label={t('template')}
+                      value={index}
+                      onChange={(e) => setIndex(Number(e.target.value))}
+                    >
+                      {templates.map((row, i) => (
+                        <option key={i} value={i}>
+                          {row.title || newLabel}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button className="xe-btn" disabled={templates.length >= 40} onClick={addTemplate}>
+                    <Plus size={15} />
+                    {newLabel}
+                  </button>
+                </div>
+                {template ? (
+                  <>
+                    <label>
+                      {t('title')}
+                      <input
+                        maxLength={80}
+                        value={template.title}
+                        onChange={(e) => editTemplate({ title: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      {t('templateText')}
+                      <textarea
+                        rows={6}
+                        maxLength={8000}
+                        value={template.text}
+                        onChange={(e) => editTemplate({ text: e.target.value })}
+                      />
+                    </label>
+                    <button className="xe-link xe-danger" onClick={removeTemplate}>
+                      <Trash2 size={15} />
+                      {t('deleteTemplate')}
+                    </button>
+                  </>
+                ) : (
+                  <p>{t('emptyTemplates')}</p>
+                )}
+                <button className="xe-link" onClick={() => choose({ kind: 'templates' })}>
+                  {t('resetTemplates')}
+                </button>
+              </>
+            )}
           </>
         )}
       </div>
@@ -587,12 +681,29 @@ export function SettingsModal({
             {error || errorText(form.lang, saveError)}
           </span>
         )}
-        <button className="xe-btn" disabled={saving} onClick={onClose}>
-          {t('cancel')}
-        </button>
-        <button className="xe-btn xe-primary" disabled={!!error || saving} onClick={submit}>
-          {t('save')}
-        </button>
+        {onClose && (
+          <button className="xe-btn" disabled={saving} onClick={onClose}>
+            {t('cancel')}
+          </button>
+        )}
+        {setup && step > 0 && (
+          <button className="xe-btn" disabled={saving} onClick={() => setStep(step - 1)}>
+            {t('back')}
+          </button>
+        )}
+        {setup && step < steps.length - 1 ? (
+          <button
+            className="xe-btn xe-primary"
+            disabled={!!error && tab === 'templates'}
+            onClick={() => setStep(step + 1)}
+          >
+            {t('next')}
+          </button>
+        ) : (
+          <button className="xe-btn xe-primary" disabled={!!error || saving} onClick={submit}>
+            {t(setup ? 'finish' : 'save')}
+          </button>
+        )}
       </footer>
     </Modal>
   )

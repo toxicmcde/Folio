@@ -676,3 +676,77 @@ a.xe-btn:hover {
   white-space: normal;
   text-align: left;
 }
+.xe-startup {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  height: 100dvh;
+}
+.xe-reopen {
+  margin-top: 12px;
+}
+.xe-step {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 4px var(--xe-gap) 0;
+}
+.xe-step progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 5px;
+  accent-color: var(--accent);
+}
+.xe-setup > .xe-wrap > .xe-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.xe-setup .xe-head img {
+  width: 25px;
+}
+.xe-step h3:focus {
+  outline: none;
+}
+.xe-settings .xe-skip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.xe-settings .xe-skip input {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.xe-setup > .xe-wrap > .xe-settings {
+  height: auto;
+  gap: 14px;
+}
+.xe-setup > .xe-wrap > .xe-settings > p {
+  margin-top: 0;
+}
+.xe-setup .xe-settings textarea {
+  height: 120px;
+}
+@media (max-width: 430px) {
+  .xe-setup .xe-bottom {
+    gap: 6px;
+  }
+  .xe-setup .xe-btn {
+    padding-inline: 8px;
+  }
+  .xe-settings :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  .xe-row {
+    flex-wrap: wrap;
+  }
+  .xe-bottom > span {
+    flex-basis: 100%;
+  }
+}
