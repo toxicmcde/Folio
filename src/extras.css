@@ -77,8 +77,7 @@
 .xe-head,
 .xe-between,
 .xe-bottom,
-.xe-row,
-.xe-switch {
+.xe-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -193,8 +192,7 @@ a.xe-btn:hover {
   flex-shrink: 0;
 }
 .xe-settings label,
-.xe-label,
-.xe-switch {
+.xe-label {
   font-size: 13px;
   font-weight: 560;
 }
@@ -271,32 +269,6 @@ a.xe-btn:hover {
   overflow-wrap: anywhere;
   max-height: 23dvh;
   overflow: auto;
-}
-.xe-switch {
-  width: 100%;
-  text-align: left;
-}
-.xe-switch span {
-  width: 36px;
-  flex-shrink: 0;
-  padding: 3px;
-  background: var(--muted);
-  border-radius: 20px;
-}
-.xe-switch span::before {
-  content: '';
-  display: block;
-  width: 15px;
-  height: 15px;
-  background: white;
-  border-radius: 50%;
-  transition: transform 0.18s;
-}
-.xe-switch[aria-checked='true'] span {
-  background: var(--accent);
-}
-.xe-switch[aria-checked='true'] span::before {
-  transform: translateX(15px);
 }
 
 .xe-usage {

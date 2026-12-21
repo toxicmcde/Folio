@@ -317,9 +317,8 @@ export function SettingsModal({
   ] as const
   const tabs = [t('Allgemein', 'General'), 'Uploads', t('Vorlagen', 'Templates')]
   const invalid = templates.findIndex((row) => !row.title.trim() || !row.text.trim())
-  const error = !form.uploadPrompt.trim()
-    ? t('Gib unter „Uploads“ eine Anweisung ein.', 'Enter instructions in Uploads.')
-    : invalid >= 0
+  const error =
+    invalid >= 0
       ? t(
           'Vorlage ' + (invalid + 1) + ' braucht Titel und Text.',
           'Template ' + (invalid + 1) + ' needs a title and text.',
@@ -415,23 +414,12 @@ export function SettingsModal({
         )}
         {tab === 1 && (
           <>
-            <div>
-              <button
-                role="switch"
-                aria-checked={form.autoSubmit}
-                className="xe-switch"
-                onClick={() => update({ autoSubmit: !form.autoSubmit })}
-              >
-                {t('Nach dem Upload automatisch senden', 'Send automatically after upload')}
-                <span />
-              </button>
-              <p>
-                {t(
-                  'Codex erhält die Datei direkt nach dem Hochladen. Lass diese Option aus, wenn du den Inhalt vorher prüfen möchtest.',
-                  'Codex receives the file as soon as the upload finishes. Keep this off to review the content first.',
-                )}
-              </p>
-            </div>
+            <p>
+              {t(
+                'Dateien bleiben bis zum Senden im Entwurf. Ohne eigene Nachricht wird diese Anweisung verwendet. Lässt du sie leer, musst du eine Nachricht eingeben.',
+                'Files stay in the draft until you send. These instructions apply when you send without a message. Leave them blank to require a message.',
+              )}
+            </p>
             <label>
               {t('Anweisung für Uploads', 'Upload instructions')}
               <textarea

@@ -40,6 +40,7 @@ import { api, useSession } from './client'
 import { FilesModal, SettingsModal, UsageModal, MessageModal, Markdown, remaining } from './Extras'
 import {
   canRetry,
+  draftMessage,
   defaults,
   type Chat,
   type Message,
@@ -317,10 +318,9 @@ function App() {
       const form = new FormData()
       for (const file of batch) form.append('file', file)
       const c = await ensureChat()
-      const result = await api<Chat>('chats/' + c.id + '/files', 'POST', form)
+      await api<Chat>('chats/' + c.id + '/files', 'POST', form)
       await syncChat()
-      if (settings.autoSubmit) await send(false, result)
-      else input.current?.focus()
+      input.current?.focus()
     } catch (e) {
       report(e)
     } finally {
@@ -344,9 +344,14 @@ function App() {
     void refresh()
     await syncChat()
   }
-  async function send(retry = false, uploaded?: Chat) {
-    const msg = text.trim() || ((uploaded || chat)?.draft.length ? settings.uploadPrompt : '')
-    if (running || (!uploaded && locked) || (!msg && !retry)) return
+  async function send(retry = false) {
+    if (running || locked) return
+    const msg = draftMessage(text, draft, settings.uploadPrompt)
+    if (!retry && !msg) {
+      if (draft.length) setNotice(t('Bitte gib eine Nachricht ein.', 'Please enter a message.'))
+      input.current?.focus()
+      return
+    }
     if (!status.ready) {
       show('login')
       updateStatus()
@@ -354,7 +359,7 @@ function App() {
     }
     setBusy(true)
     try {
-      const c = uploaded || (await ensureChat())
+      const c = await ensureChat()
       await api('chats/' + c.id + '/send', 'POST', { ...selection, text: retry ? '' : msg, retry })
       if (!retry) setText('')
       bottom.current = true

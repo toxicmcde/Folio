@@ -15,10 +15,12 @@ export type Settings = {
   lang: 'de' | 'en'
   model: string
   effort: string
-  autoSubmit: boolean
   uploadPrompt: string
   templates: { title: string; text: string }[]
   ttl: number
+}
+export function draftMessage(text: string, draft: string[], uploadPrompt: string) {
+  return text.trim() || (draft.length ? uploadPrompt.trim() : '')
 }
 export type Message = {
   id: string
@@ -64,7 +66,6 @@ export const defaults: Settings = {
   model: '',
   effort: '',
   ttl: 0,
-  autoSubmit: false,
   uploadPrompt:
     'Analysiere die angehängten Dateien. Fasse die wichtigsten Inhalte strukturiert zusammen und beantworte enthaltene Fragen. Unterscheide ausdrücklich zwischen enthaltenen Lösungen und eigenen Schlussfolgerungen.',
   templates: [

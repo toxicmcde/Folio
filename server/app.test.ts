@@ -139,7 +139,7 @@ test('Loopback and HTTPS proxy work, foreign origins, missing request headers an
 
 test('Settings, title, archive, pin, TTL and case-insensitive search persist; bad inputs are rejected', async (t) => {
   const { api, create, read, send, turns } = await fixture(t)
-  const settings = { ...(await api('GET', 'settings')), lang: 'en', theme: 'dark', autoSubmit: true }
+  const settings = { ...(await api('GET', 'settings')), lang: 'en', theme: 'dark' }
   await api('PUT', 'settings', settings)
   assert.deepEqual(await api('GET', 'settings'), settings)
   await api('PUT', 'settings', { ...settings, ttl: -1 }, 400)
@@ -183,6 +183,31 @@ test('Multipart uploads stay inert and transactional; file and chat deletion rem
   await api('GET', file + '/content', undefined, 404)
   await api('DELETE', 'chats/' + id)
   assert.deepEqual(readdirSync('data/uploads'), [])
+})
+
+test('Only explicit sends consume draft files, preferring messages over optional instructions', async (t) => {
+  const { api, create, read, send, turns, upload, restart } = await fixture(t)
+  const settings = { ...(await api('GET', 'settings')), uploadPrompt: 'Summarize', templates: [] }
+  await api('PUT', 'settings', settings)
+  const { id } = await create()
+  await upload(id)
+  assert.equal(turns.length, 0)
+  assert.equal((await send(id, ' My question ')).messages[0].text, 'My question')
+  turns[0].finish('Answer')
+  await setImmediate()
+  await send(id, '', false, 400)
+  await upload(id)
+  assert.equal((await send(id, '  ')).messages[2].text, 'Summarize')
+  turns[1].finish('Summary')
+  await setImmediate()
+  const before = await upload(id)
+  settings.uploadPrompt = ''
+  await api('PUT', 'settings', settings)
+  await restart()
+  assert.deepEqual(await api('GET', 'settings'), settings)
+  await send(id, '  ', false, 400)
+  assert.equal(turns.length, 2)
+  assert.deepEqual(await read(id), before)
 })
 
 test('A streamed answer is recoverable mid-turn; retries replace one answer and follow-ups keep context', async (t) => {

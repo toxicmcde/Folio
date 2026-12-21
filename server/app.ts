@@ -5,7 +5,7 @@ import serve from '@fastify/static'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { canRetry, type Chat, type EventData, type Message, type Upload } from '../shared.ts'
+import { canRetry, draftMessage, type Chat, type EventData, type Message, type Upload } from '../shared.ts'
 import { Store, check, Problem } from './store.ts'
 import { readContent, readFile, removeFile, saveFile } from './files.ts'
 import { network } from './network.ts'
@@ -18,7 +18,6 @@ const settings = options.extend({
   theme: z.enum(['system', 'light', 'dark']),
   lang: z.enum(['de', 'en']),
   ttl,
-  autoSubmit: z.boolean(),
   uploadPrompt: z.string().max(8000),
   templates: z
     .array(z.object({ title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(8000) }))
@@ -324,8 +323,9 @@ export async function buildApp(
       check(canRetry(c.messages), 'Keine Antwort zum Wiederholen.')
       c.messages.pop()
     } else {
-      check(body.text, 'Eine Nachricht fehlt.')
-      c.messages.push({ id: randomUUID(), text: body.text, fileIds: c.draft, role: 'user' })
+      const text = draftMessage(body.text, c.draft, db.settings.uploadPrompt)
+      check(text, 'Bitte gib eine Nachricht ein.')
+      c.messages.push({ id: randomUUID(), text, fileIds: c.draft, role: 'user' })
       if (!c.title) c.title = suggestedTitle(c)
       c.draft = []
     }
