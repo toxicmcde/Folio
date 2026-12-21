@@ -87,9 +87,9 @@ test('Installed CLI starts in a separate, signed-out home', async (t) => {
   const cli = setup(t, 'real-offline')
   const status = await cli.status()
   assert.equal(status.ready, false)
-  assert.match(status.error!, /login\.sh/)
+  assert.match(status.error!, /errorLogin/)
   assert.ok(status.models.length > 0)
-  await assert.rejects(cli.run(example()), /login\.sh/)
+  await assert.rejects(cli.run(example()), /errorLogin/)
 })
 
 test('Maps the model and usage catalog without exposing account info and streams once', async (t) => {
@@ -105,8 +105,8 @@ test('Maps the model and usage catalog without exposing account info and streams
       { name: '7 d', usedPercent: 62, resetsAt: null },
     ],
   })
-  await assert.rejects(cli.run({ ...example(), images: ['file:///etc/passwd'] }), /Bilddaten/)
-  await assert.rejects(cli.run({ ...example(), model: 'other' }), /Modell/)
+  await assert.rejects(cli.run({ ...example(), images: ['file:///etc/passwd'] }), /errorImageData/)
+  await assert.rejects(cli.run({ ...example(), model: 'other' }), /errorModel/)
   const deltas: string[] = []
   const usage: Usage[] = []
   const answer = await cli.run({
@@ -121,7 +121,7 @@ test('Maps the model and usage catalog without exposing account info and streams
 
 test('Blocks turns if the CLI has not confirmed explicit isolation', async (t) => {
   const cli = setup(t, 'unisolated')
-  await assert.rejects(cli.run(example()), /Isolation/)
+  await assert.rejects(cli.run(example()), /errorIsolation/)
 })
 
 test('Stops a running CLI process on abort', { timeout: 5000 }, async (t) => {
@@ -129,6 +129,6 @@ test('Stops a running CLI process on abort', { timeout: 5000 }, async (t) => {
   const controller = new AbortController()
   await assert.rejects(
     cli.run({ ...example(), signal: controller.signal, onDelta: () => controller.abort() }),
-    /abgebrochen/,
+    /errorAborted/,
   )
 })

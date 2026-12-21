@@ -1,3 +1,4 @@
+import { errorText } from '../shared.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { de } from '../src/de.ts'
@@ -18,4 +19,13 @@ test('Parameters are formatted in the UI language and inserted only once', () =>
   assert.equal(translator('de')('uploadLimit', limits), 'Bis zu 8 Dateien mit je 12 MiB.')
   assert.equal(translator('en')('uploadLimit', limits), 'Up to 8 files at 12 MiB each.')
   assert.match(translator('en')('deleteChatWarning', { title: '$&{title}' }), /“\$&\{title\}”/)
+})
+
+test('Error codes localize numeric limits and hide unknown server details', () => {
+  assert.match(errorText('de', 'errorTextLength'), /höchstens 240\.000 Zeichen/)
+  assert.match(errorText('en', 'errorTextLength'), /up to 240,000 characters/)
+  assert.equal(errorText('de', 'errorFileSize'), 'Datei zu groß (maximal 12 MiB).')
+  assert.equal(errorText('en', 'errorFileSize'), 'File too large (maximum 12 MiB).')
+  assert.equal(errorText('en', 'ENOENT /private/file'), en.errorServer)
+  assert.equal(errorText('de', 'constructor'), de.errorServer)
 })

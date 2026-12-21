@@ -1,4 +1,4 @@
-import { translator, type Language } from './src/i18n.ts'
+import { translator, isErrorCode, type ErrorCode, type Language } from './src/i18n.ts'
 
 export const maxFiles = 8
 export const maxMiB = 12
@@ -12,7 +12,7 @@ export type Model = {
   images?: boolean
 }
 export type Limit = { name: string; usedPercent: number; resetsAt: number | null }
-export type Status = { ready: boolean; error?: string; models: Model[]; limits: Limit[] }
+export type Status = { ready: boolean; error?: ErrorCode; models: Model[]; limits: Limit[] }
 export type Usage = { input: number; output: number; total: number; context: number | null }
 export type Upload = { id: string; name: string; size: number; kind: 'image' | 'text'; mime: string }
 export type Settings = {
@@ -33,7 +33,7 @@ export type Message = {
   text: string
   fileIds: string[]
   model?: string
-  error?: string
+  error?: ErrorCode
   usage?: Usage
   trimmed?: boolean
   edited?: boolean
@@ -84,4 +84,9 @@ export const defaults: Settings = {
   effort: '',
   ttl: 0,
   ...standardTexts('de'),
+}
+
+export const maxChars = 240_000
+export function errorText(lang: Language, code: unknown) {
+  return translator(lang)(isErrorCode(code) ? code : 'errorServer', { size: maxMiB, chars: maxChars })
 }

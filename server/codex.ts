@@ -1,3 +1,5 @@
+import { Problem } from './problem.ts'
+import { translator, type ErrorCode } from '../src/i18n.ts'
 import { spawn } from 'node:child_process'
 import { mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -43,25 +45,25 @@ type Event = {
   turn: { status: string; error?: { codexErrorInfo?: string } }
 }
 
-const login = 'Codex ist nicht angemeldet. Auf dem Linux-Rechner ./login.sh ausführen.'
-const disconnected = 'Codex nicht erreichbar. Lokale Installation mit ./install.sh prüfen.'
-const aborted = 'Anfrage abgebrochen.'
-const failure = 'Codex konnte die Anfrage nicht abschließen. Verbindung und Anmeldung prüfen.'
-function turnError(code?: string) {
+const login = 'errorLogin'
+const disconnected = 'errorDisconnected'
+const aborted = 'errorAborted'
+const failure = 'errorCodex'
+function turnError(code?: string): ErrorCode {
   switch (code) {
     case 'unauthorized':
       return login
     case 'modelNotFound':
-      return 'Dieses Modell ist nicht mehr verfügbar.'
+      return 'errorModelMissing'
     case 'contextWindowExceeded':
-      return 'Kontext zu lang. Dateien verkleinern oder neuen Chat starten.'
+      return 'errorContext'
     case 'usageLimitExceeded':
     case 'rateLimitExceeded':
-      return 'Codex-Nutzungslimit erreicht. Bitte später erneut versuchen.'
+      return 'errorUsage'
     case 'badRequest':
-      return 'Anfrage abgelehnt. Bitte Modell, Denkstufe und Anhänge prüfen.'
+      return 'errorRejected'
     case 'serverOverloaded':
-      return 'Codex ist ausgelastet. Bitte später erneut versuchen.'
+      return 'errorOverload'
     default:
       return failure
   }
@@ -71,13 +73,15 @@ function toLimits({ primary, secondary }: { primary: Window | null; secondary: W
   return [primary, secondary].flatMap((win, i) => {
     if (!win || !Number.isFinite(win.usedPercent)) return []
     const mins = win.windowDurationMins
+    // Limit labels use the same short units in both languages.
+    const t = translator('en')
     const name = !mins
-      ? `Limit ${i + 1}`
+      ? t('limitName', { n: i + 1 })
       : mins % 1440 === 0
-        ? `${mins / 1440} d`
+        ? t('durationDays', { n: mins / 1440 })
         : mins % 60 === 0
-          ? `${mins / 60} h`
-          : `${mins} min`
+          ? t('durationHours', { n: mins / 60 })
+          : t('durationMinutes', { n: mins })
     return [
       { name, usedPercent: win.usedPercent, resetsAt: win.resetsAt == null ? null : win.resetsAt * 1000 },
     ]
@@ -129,8 +133,8 @@ function connect(root: string) {
   const lines = stream[Symbol.asyncIterator]()
   let seq = 0,
     closed = false,
-    reason = disconnected
-  function stop(message?: string) {
+    reason: ErrorCode = disconnected
+  function stop(message?: ErrorCode) {
     if (closed) return
     closed = true
     reason = message ?? disconnected
@@ -156,17 +160,17 @@ function connect(root: string) {
   child.stdout.on('error', () => stop())
 
   async function next() {
-    if (closed) throw new Error(reason)
+    if (closed) throw new Problem(reason)
     const line = await lines.next()
-    if (line.done || closed) throw new Error(reason)
+    if (line.done || closed) throw new Problem(reason)
     let msg
     try {
       msg = JSON.parse(line.value)
     } catch {
-      throw new Error(disconnected)
+      throw new Problem(disconnected)
     }
     // Never approve or service server-initiated requests (tools, login, etc.).
-    if (msg.id != null && msg.method) throw new Error('Unerwartete Codex-Anforderung abgewiesen.')
+    if (msg.id != null && msg.method) throw new Problem('errorUnexpected')
     return msg
   }
   async function call<T>(method: string, params: object): Promise<T> {
@@ -176,7 +180,7 @@ function connect(root: string) {
       const msg = await next()
       if (msg.id !== id) continue
       // CLI errors may contain local paths and account details. Never relay them directly.
-      if (msg.error) throw new Error(failure)
+      if (msg.error) throw new Problem(failure)
       return msg.result
     }
   }
@@ -238,10 +242,10 @@ export class Codex {
     signal: AbortSignal | undefined,
     fn: (rpc: ReturnType<typeof connect>) => Promise<T>,
   ) {
-    if (this.closed || signal?.aborted) throw new Error(aborted)
+    if (this.closed || signal?.aborted) throw new Problem(aborted)
     const rpc = connect(this.root)
     const cancel = () => rpc.stop(aborted)
-    const timer = setTimeout(() => rpc.stop('Zeitüberschreitung bei Codex.'), signal ? 15 * 60_000 : 25_000)
+    const timer = setTimeout(() => rpc.stop('errorTimeout'), signal ? 15 * 60_000 : 25_000)
     signal?.addEventListener('abort', cancel, { once: true })
     this.active.add(cancel)
     try {
@@ -263,7 +267,7 @@ export class Codex {
       const signedIn = await rpc.init()
       const models = await catalog(rpc)
       if (!signedIn) return { ready: false, error: login, models, limits: [] }
-      if (!models.length) return { ready: false, error: 'Keine Codex-Modelle verfügbar.', models, limits: [] }
+      if (!models.length) return { ready: false, error: 'errorNoModels', models, limits: [] }
       let limits: Limit[] = []
       try {
         const data = await rpc.call<{ rateLimits: Parameters<typeof toLimits>[0] }>(
@@ -286,18 +290,17 @@ export class Codex {
   }
 
   async run(input: Run): Promise<string> {
-    if (input.signal.aborted) throw new Error(aborted)
+    if (input.signal.aborted) throw new Problem(aborted)
     const status = await this.status()
-    if (!status.ready) throw new Error(status.error)
+    if (!status.ready) throw new Problem(status.error ?? login)
     const model = status.models.find((m) => m.id === input.model)
-    if (!model || (input.effort && !model.efforts.includes(input.effort)))
-      throw new Error('Ungültiges Modell oder Denkstufe.')
-    if (input.images.length && !model.images) throw new Error('Dieses Modell unterstützt keine Bilder.')
+    if (!model || (input.effort && !model.efforts.includes(input.effort))) throw new Problem('errorModel')
+    if (input.images.length && !model.images) throw new Problem('errorImages')
     if (input.images.some((url) => !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(url)))
-      throw new Error('Ungültige Bilddaten.')
+      throw new Problem('errorImageData')
     try {
       return await this.session(input.signal, async (rpc) => {
-        if (!(await rpc.init())) throw new Error(login)
+        if (!(await rpc.init())) throw new Problem(login)
         const start = await rpc.call<Start>('thread/start', {
           model: model.id,
           ephemeral: true,
@@ -321,8 +324,8 @@ export class Codex {
           start.sandbox.type !== 'readOnly' ||
           start.sandbox.networkAccess !== false
         )
-          throw new Error('Codex bestätigt die sichere Isolation nicht. Installation prüfen.')
-        if (start.model !== model.id) throw new Error('Das gewählte Modell ist nicht verfügbar.')
+          throw new Problem('errorIsolation')
+        if (start.model !== model.id) throw new Problem('errorModelMissing')
         const threadId = start.thread.id
         await rpc.call('turn/start', {
           threadId,
@@ -355,9 +358,9 @@ export class Codex {
             })
           } else if (method === 'turn/completed') {
             if (params.turn.status !== 'completed')
-              throw new Error(turnError(params.turn.error?.codexErrorInfo))
+              throw new Problem(turnError(params.turn.error?.codexErrorInfo))
             const text = [...messages.values()].join('\n\n')
-            if (!text.trim()) throw new Error('Codex hat keine Textantwort zurückgegeben.')
+            if (!text.trim()) throw new Problem('errorEmptyReply')
             return text
           }
         }

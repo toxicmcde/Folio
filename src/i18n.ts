@@ -27,3 +27,8 @@ export function effortName(lang: Language, value: string) {
   const key = efforts.get(value)
   return key ? translator(lang)(key) : value
 }
+
+export type ErrorCode = Extract<Key, `error${string}`>
+export function isErrorCode(value: unknown): value is ErrorCode {
+  return typeof value === 'string' && value.startsWith('error') && Object.hasOwn(de, value)
+}

@@ -6,7 +6,9 @@ import { extname, join } from 'node:path'
 import { crc32 } from 'node:zlib'
 import { SaxesParser } from 'saxes'
 import sharp from 'sharp'
-import type { Upload } from '../shared.ts'
+import { Problem } from './problem.ts'
+import { translator, type Language } from '../src/i18n.ts'
+import { maxMiB, maxChars, type Upload } from '../shared.ts'
 import yauzl from 'yauzl'
 
 const MiB = 1024 * 1024
@@ -19,10 +21,6 @@ const textExtensions = new Set(
   ).split(' '),
 )
 
-class UploadError extends Error {
-  statusCode = 400
-}
-
 function decode(bytes: Buffer): string {
   const bom = bytes.length >= 2 ? bytes.readUInt16BE() : 0
   const encoding = bom === 0xfffe ? 'utf-16le' : bom === 0xfeff ? 'utf-16be' : 'utf-8'
@@ -34,13 +32,13 @@ function decode(bytes: Buffer): string {
     text = new TextDecoder('windows-1252').decode(bytes)
   }
   if (/[\x00-\x08\x0e-\x1a\x1c-\x1f]/.test(text)) {
-    throw new UploadError('Die Datei enthält Binärdaten. Bitte als UTF-8-Text speichern.')
+    throw new Problem('errorBinary')
   }
   return text.replace(/\r\n?/g, '\n')
 }
 
 async function extractPdf(bytes: Buffer): Promise<string> {
-  if (!bytes.subarray(0, 1024).includes('%PDF-')) throw new UploadError('Ungültiges PDF.')
+  if (!bytes.subarray(0, 1024).includes('%PDF-')) throw new Problem('errorPdf')
   const child = fileURLToPath(new URL('./files-pdf.ts', import.meta.url))
   const library = fileURLToPath(new URL('../node_modules/pdfjs-dist', import.meta.url))
   return new Promise((resolve, reject) => {
@@ -62,15 +60,9 @@ async function extractPdf(bytes: Buffer): Promise<string> {
         encoding: 'utf8',
       },
       (error, text) => {
-        if (error?.code === 2)
-          reject(
-            new UploadError(
-              'PDF zu lang. Bitte in Teile von höchstens 500 Seiten und 240.000 Zeichen aufteilen.',
-            ),
-          )
-        else if (error) reject(new UploadError('PDF zu groß, geschützt oder nicht lesbar.'))
-        else if (!text.trim())
-          reject(new UploadError('Kein PDF-Text gefunden. Bitte Scans als Bilder hochladen.'))
+        if (error?.code === 2) reject(new Problem('errorPdfLength'))
+        else if (error) reject(new Problem('errorPdfRead'))
+        else if (!text.trim()) reject(new Problem('errorPdfEmpty'))
         else resolve(text)
       },
     )
@@ -86,10 +78,10 @@ function wordText(xml: string): string {
   let depth = 0
   let inText = false
   parser.on('doctype', () => {
-    throw new UploadError('DOCTYPE in Word-Dokumenten ist unzulässig.')
+    throw new Problem('errorDoctype')
   })
   parser.on('opentag', ({ name }) => {
-    if (++depth > 128) throw new UploadError('DOCX-Struktur zu tief verschachtelt.')
+    if (++depth > 128) throw new Problem('errorDocxDepth')
     if (name === 'w:t') inText = true
     if (name === 'w:tab') chunks.push('\t')
     if (name === 'w:br' || name === 'w:cr') chunks.push('\n')
@@ -106,10 +98,10 @@ function wordText(xml: string): string {
   return chunks.join('')
 }
 
-async function extractArchive(bytes: Buffer, isWord: boolean): Promise<string> {
+async function extractArchive(bytes: Buffer, isWord: boolean, lang: Language): Promise<string> {
   try {
     const zip = await yauzl.fromBufferPromise(bytes, { strictFileNames: true })
-    if (zip.entryCount > 256) throw new UploadError('Zu viele Einträge im Archiv (maximal 256).')
+    if (zip.entryCount > 256) throw new Problem('errorArchiveCount')
     const results: string[] = []
     let total = 0
     let compressed = 0
@@ -119,7 +111,7 @@ async function extractArchive(bytes: Buffer, isWord: boolean): Promise<string> {
       const path = entry.fileName
       const type = (entry.externalFileAttributes >>> 16) & 0xf000
       if (type === 0xa000 || entry.isEncrypted() || /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(path)) {
-        throw new UploadError('Ungültiger, verschlüsselter oder verknüpfter Eintrag im Archiv.')
+        throw new Problem('errorArchiveEntry')
       }
       if (path.endsWith('/')) continue
       if (isWord ? path !== 'word/document.xml' : !textExtensions.has(extname(path).slice(1).toLowerCase())) {
@@ -129,25 +121,23 @@ async function extractArchive(bytes: Buffer, isWord: boolean): Promise<string> {
       total += entry.uncompressedSize
       compressed += entry.compressedSize
       if (total > 8 * MiB || compressed > bytes.length || path.length > 512) {
-        throw new UploadError(
-          'Archiv überschreitet die Entpackgrenze von 8 MiB oder enthält ungültige Einträge.',
-        )
+        throw new Problem('errorArchiveSize')
       }
       // yauzl validates actual stream lengths, including deflated entries with false sizes.
       const stream = await zip.openReadStreamPromise(entry)
       const chunks: Buffer[] = []
       for await (const chunk of stream) chunks.push(chunk)
       const content = Buffer.concat(chunks)
-      if (crc32(content) !== entry.crc32) throw new UploadError('Prüfsumme im Archiv ungültig.')
+      if (crc32(content) !== entry.crc32) throw new Problem('errorArchiveChecksum')
       const text = decode(content)
       results.push(isWord ? wordText(text) : `--- ${path} ---\n${text}`)
     }
     const result = results.join('\n\n')
-    if (!result.trim()) throw new UploadError('Kein unterstützter Text im Dokument oder Archiv gefunden.')
-    return !isWord && skipped ? `[Übersprungene Dateien: ${skipped}]\n${result}` : result
+    if (!result.trim()) throw new Problem('errorArchiveEmpty')
+    return !isWord && skipped ? translator(lang)('skipped', { count: skipped }) + '\n' + result : result
   } catch (error) {
-    if (error instanceof UploadError) throw error
-    throw new UploadError('Das Archiv ist ungültig oder konnte nicht sicher gelesen werden.')
+    if (error instanceof Problem) throw error
+    throw new Problem('errorArchive')
   }
 }
 
@@ -166,7 +156,7 @@ async function imageContent(bytes: Buffer, mime: string): Promise<string> {
         ? bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
         : bytes.subarray(0, 4).equals(Buffer.from('RIFF')) &&
           bytes.subarray(8, 12).equals(Buffer.from('WEBP'))
-  if (!match) throw new UploadError('Dateiinhalt und Bildformat stimmen nicht überein.')
+  if (!match) throw new Problem('errorImageFormat')
   let normalized: Buffer
   try {
     normalized = await sharp(bytes, { limitInputPixels: 24_000_000 })
@@ -176,13 +166,13 @@ async function imageContent(bytes: Buffer, mime: string): Promise<string> {
       .timeout({ seconds: 8 })
       .toBuffer()
   } catch {
-    throw new UploadError('Das Bild ist beschädigt oder zu groß (maximal 24 Megapixel).')
+    throw new Problem('errorImageSize')
   }
-  if (normalized.length > 4 * MiB) throw new UploadError('Bitte verkleinere das Bild.')
+  if (normalized.length > 4 * MiB) throw new Problem('errorResize')
   return 'data:image/webp;base64,' + normalized.toString('base64')
 }
 
-async function parseFile(extension: string, bytes: Buffer) {
+async function parseFile(extension: string, bytes: Buffer, lang: Language) {
   const imageMime = imageMimes.get(extension)
   if (imageMime)
     return { mime: imageMime, kind: 'image' as const, content: await imageContent(bytes, imageMime) }
@@ -195,27 +185,26 @@ async function parseFile(extension: string, bytes: Buffer) {
       break
     case 'docx':
       mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-      content = await extractArchive(bytes, true)
+      content = await extractArchive(bytes, true, lang)
       break
     case 'zip':
       mime = 'application/zip'
-      content = await extractArchive(bytes, false)
+      content = await extractArchive(bytes, false, lang)
       break
     default:
-      if (!textExtensions.has(extension)) throw new UploadError('Dieses Dateiformat wird nicht unterstützt.')
+      if (!textExtensions.has(extension)) throw new Problem('errorFormat')
       content = decode(bytes)
       // Offline HTML often includes megabytes of binary assets. Preserve the
       // surrounding source (including inline JS and hidden markup) as plain text.
-      if (['htm', 'html', 'xhtml'].includes(extension) && content.length > 240_000) {
+      if (['htm', 'html', 'xhtml'].includes(extension) && content.length > maxChars) {
         content = content.replace(
           /data:(?:image|audio|video|font)\/[^;,\s]{1,100};base64,[a-z0-9+/=\r\n]+/gi,
-          '[Eingebettete Mediendaten ausgelassen]',
+          translator(lang)('omitted'),
         )
       }
   }
-  if (!content.trim()) throw new UploadError('Die Datei enthält keinen Text.')
-  if (content.length > 240_000)
-    throw new UploadError('Zu viel Text. Bitte die Datei in Teile mit höchstens 240.000 Zeichen aufteilen.')
+  if (!content.trim()) throw new Problem('errorEmptyText')
+  if (content.length > maxChars) throw new Problem('errorTextLength')
   return { mime, kind: 'text' as const, content }
 }
 
@@ -223,20 +212,19 @@ const directory = 'data/uploads'
 const validId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 
 function filePath(id: string, suffix: 'original' | 'content'): string {
-  if (!validId.test(id)) throw new UploadError('Ungültige Datei-ID.')
+  if (!validId.test(id)) throw new Problem('errorFileId')
   return join(directory, id + '.' + suffix)
 }
 
-export async function saveFile(filename: string, bytes: Buffer): Promise<Upload> {
-  if (bytes.length === 0 || bytes.length > 12 * MiB)
-    throw new UploadError('Datei leer oder größer als 12 MiB.')
+export async function saveFile(filename: string, bytes: Buffer, lang: Language = 'de'): Promise<Upload> {
+  if (bytes.length === 0 || bytes.length > maxMiB * MiB) throw new Problem('errorEmptyOrLarge')
   const name = filename
     .split(/[\\/]/)
     .pop()!
     .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '')
     .trim()
-  if (!name || Buffer.byteLength(name) > 255) throw new UploadError('Dateiname fehlt oder ist zu lang.')
-  const { mime, kind, content } = await parseFile(extname(name).slice(1).toLowerCase(), bytes)
+  if (!name || Buffer.byteLength(name) > 255) throw new Problem('errorFilename')
+  const { mime, kind, content } = await parseFile(extname(name).slice(1).toLowerCase(), bytes, lang)
   const id = randomUUID()
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   try {
@@ -244,7 +232,7 @@ export async function saveFile(filename: string, bytes: Buffer): Promise<Upload>
     writeFileSync(filePath(id, 'content'), content, { flag: 'wx', mode: 0o600 })
   } catch {
     removeFile(id)
-    throw new Error('Nicht genügend Speicherplatz oder fehlende Schreibrechte für Uploads.')
+    throw new Problem('errorStorage', 500)
   }
   return { id, name, size: bytes.length, mime, kind }
 }

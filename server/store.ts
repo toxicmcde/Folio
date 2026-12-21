@@ -4,16 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { defaults, type Chat, type Settings, type Summary, type Options } from '../shared.ts'
 import { removeFile, sweepFiles } from './files.ts'
 
-export class Problem extends Error {
-  code: number
-  constructor(message: string, code = 400) {
-    super(message)
-    this.code = code
-  }
-}
-export function check(ok: unknown, message: string, code = 400): asserts ok {
-  if (!ok) throw new Problem(message, code)
-}
+import { check } from './problem.ts'
+
 export class Store {
   db: DatabaseSync
   constructor() {
@@ -28,8 +20,7 @@ export class Store {
         const c = this.chat(s.id)
         c.running = false
         const last = c.messages.at(-1)
-        if (last?.role === 'assistant')
-          last.error = 'Die Verbindung zu Codex wurde durch einen Neustart beendet.'
+        if (last?.role === 'assistant') last.error = 'errorRestart'
         this.save(c)
       }
     sweepFiles(
@@ -64,15 +55,15 @@ export class Store {
   }
   chat(id: string): Chat {
     const row = this.db.prepare('select content from chats where id=?').get(id)
-    check(row, 'Chat nicht gefunden.', 404)
+    check(row, 'errorChatMissing', 404)
     return JSON.parse(String(row.content))
   }
   owner(file: string) {
     const row = this.db.prepare('select chat from files where id=?').get(file)
-    check(row, 'Datei nicht gefunden.', 404)
+    check(row, 'errorFileMissing', 404)
     const chat = this.chat(String(row.chat))
     const upload = chat.files.find((f) => f.id === file)
-    check(upload, 'Datei nicht gefunden.', 404)
+    check(upload, 'errorFileMissing', 404)
     return { chat, upload }
   }
   create(opts: Options, ttl: number) {

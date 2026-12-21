@@ -92,6 +92,7 @@ async function fixture(t: TestContext) {
     },
     api,
     turns,
+    mock,
     create,
     read,
     send,
@@ -371,7 +372,7 @@ test('Cancelling or deleting a chat aborts just its own job', async (t) => {
   assert.equal(turns[0].signal.aborted, true)
   assert.equal(turns[1].signal.aborted, false)
   assert.equal((await read(a.id)).running, false)
-  assert.match((await read(a.id)).messages[1].error!, /abgebrochen/)
+  assert.match((await read(a.id)).messages[1].error!, /errorAborted/)
   await api('DELETE', 'chats/' + b.id)
   await setImmediate()
   assert.equal(turns[1].signal.aborted, true)
@@ -394,4 +395,23 @@ test('Restart preserves normal chats, clears a stale running state and purges ex
   await api('GET', 'chats/' + temporary.id, undefined, 404)
   await api('GET', 'files/' + temporaryFile.id + '/content', undefined, 404)
   assert.deepEqual(readdirSync('data/uploads'), [])
+})
+
+test('Client errors and failed turns never expose internal error messages', async (t) => {
+  const { mock, api, create, send, read, app } = await fixture(t)
+  const { id } = await create()
+  assert.deepEqual(await api('GET', 'chats/bad', undefined, 400), { error: 'errorInput' })
+  const result = await app.inject({
+    method: 'POST',
+    url: '/api/chats',
+    headers: { ...headers, 'content-type': 'application/json' },
+    payload: '{broken',
+  })
+  assert.deepEqual(result.json(), { error: 'errorRequest' })
+  mock.run = async () => {
+    throw new Error('Internal path /private/secret')
+  }
+  await send(id, 'Test')
+  await setImmediate()
+  assert.equal((await read(id)).messages[1].error, 'errorCodex')
 })

@@ -26,7 +26,7 @@ test('Keeps HTML inert and unchanged, strips path components, validates IDs, swe
   assert.equal(data.mime, 'text/plain')
   assert.equal(readContent(data.id), html.toString())
   assert.deepEqual(readFile(data.id), html)
-  assert.throws(() => readFile('../bad'), /Datei-ID/)
+  assert.throws(() => readFile('../bad'), /errorFileId/)
   const orphan = await saveFile('orphan.csv', Buffer.from('A,B'))
   writeFileSync('data/uploads/other.content', '')
   sweepFiles(new Set([data.id]))
@@ -39,13 +39,13 @@ test('Keeps HTML inert and unchanged, strips path components, validates IDs, swe
 })
 
 test('Handles invalid, binary, empty and oversized files', async () => {
-  await assert.rejects(saveFile('evil.exe', Buffer.from('abc')), /Dateiformat/)
-  await assert.rejects(saveFile('bad.txt', Buffer.from('a\0b')), /Binärdaten/)
-  await assert.rejects(saveFile('bad.txt', Buffer.alloc(0)), /leer/)
-  await assert.rejects(saveFile('bad.txt', Buffer.alloc(240_001, 'a')), /240.000/)
-  await assert.rejects(saveFile('bad.txt', Buffer.alloc(13 * 1024 * 1024)), /12 MiB/)
-  await assert.rejects(saveFile('bad.pdf', Buffer.from('abc')), /PDF/)
-  await assert.rejects(saveFile('bad.zip', Buffer.from('abc')), /Archiv/)
+  await assert.rejects(saveFile('evil.exe', Buffer.from('abc')), /errorFormat/)
+  await assert.rejects(saveFile('bad.txt', Buffer.from('a\0b')), /errorBinary/)
+  await assert.rejects(saveFile('bad.txt', Buffer.alloc(0)), /errorEmptyOrLarge/)
+  await assert.rejects(saveFile('bad.txt', Buffer.alloc(240_001, 'a')), /errorTextLength/)
+  await assert.rejects(saveFile('bad.txt', Buffer.alloc(13 * 1024 * 1024)), /errorEmptyOrLarge/)
+  await assert.rejects(saveFile('bad.pdf', Buffer.from('abc')), /errorPdf/)
+  await assert.rejects(saveFile('bad.zip', Buffer.from('abc')), /errorArchive/)
 })
 
 test('Keeps the source of large offline HTML around embedded media', async () => {
@@ -54,11 +54,13 @@ test('Keeps the source of large offline HTML around embedded media', async () =>
   )
   const file = await saveFile('offline.htm', html)
   assert.equal(readContent(file.id), '<img src="[Eingebettete Mediendaten ausgelassen]"><p hidden>Lösung</p>')
+  const en = await saveFile('offline.htm', html, 'en')
+  assert.match(readContent(en.id), /Embedded media omitted/)
   assert.deepEqual(readFile(file.id), html)
 })
 
 test('Converts validated bitmap images for preview and retains original bytes', async () => {
-  await assert.rejects(saveFile('bad.png', Buffer.from('<svg></svg>')), /Bildformat/)
+  await assert.rejects(saveFile('bad.png', Buffer.from('<svg></svg>')), /errorImageFormat/)
   for (const format of ['jpeg', 'webp', 'png'] as const) {
     const bytes = await sharp({ create: { width: 3, height: 2, channels: 3, background: '#0080ff' } })
       [format]()
@@ -98,10 +100,10 @@ test('ZIP text is read in memory and rejects path traversal, false sizes and bom
   const file = await saveFile('ok.zip', zip('project/app.js', 'alert("hello")'))
   assert.match(readContent(file.id), /app\.js ---\nalert/)
   assert.ok(!existsSync('project/app.js'))
-  await assert.rejects(saveFile('bad.zip', zip('../evil.txt', 'x')), /Archiv/)
-  await assert.rejects(saveFile('bad.zip', zip('big.txt', 'x'.repeat(100_000), 3)), /Archiv/)
-  await assert.rejects(saveFile('bad.zip', zip('big.txt', 'x', 9 * 1024 * 1024)), /Entpackgrenze/)
-  await assert.rejects(saveFile('bad.zip', zip('nested.zip', '...')), /Text/)
+  await assert.rejects(saveFile('bad.zip', zip('../evil.txt', 'x')), /errorArchive/)
+  await assert.rejects(saveFile('bad.zip', zip('big.txt', 'x'.repeat(100_000), 3)), /errorArchive/)
+  await assert.rejects(saveFile('bad.zip', zip('big.txt', 'x', 9 * 1024 * 1024)), /errorArchiveSize/)
+  await assert.rejects(saveFile('bad.zip', zip('nested.zip', '...')), /errorArchiveEmpty/)
 })
 
 test('DOCX extracts only Word text and rejects DTDs', async () => {
@@ -109,7 +111,7 @@ test('DOCX extracts only Word text and rejects DTDs', async () => {
     '<w:document xmlns:w="urn:test"><w:p><w:r><w:t>Äpfel &amp; Birnen</w:t></w:r></w:p></w:document>'
   const doc = await saveFile('übung.docx', zip('word/document.xml', xml))
   assert.equal(readContent(doc.id).trim(), 'Äpfel & Birnen')
-  await assert.rejects(saveFile('dtd.docx', zip('word/document.xml', '<!DOCTYPE test>' + xml)), /DOCTYPE/)
+  await assert.rejects(saveFile('dtd.docx', zip('word/document.xml', '<!DOCTYPE test>' + xml)), /errorDoctype/)
 })
 
 test('PDF.js extracts the text from a one-page PDF without system packages', async () => {

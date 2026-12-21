@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { defaults, type Chat, type Settings, type Status, type Summary, type EventData } from '../shared'
+import {
+  defaults,
+  errorText,
+  type Chat,
+  type Settings,
+  type Status,
+  type Summary,
+  type EventData,
+} from '../shared'
 
-export class Failure extends Error {
+class Failure extends Error {
   code = 0
 }
+export function failure(e: unknown) {
+  return e instanceof Failure ? e.message : 'errorConnection'
+}
+
 export async function api<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const form = body instanceof FormData
   const res = await fetch('/api/' + url, {
@@ -13,10 +25,9 @@ export async function api<T>(url: string, method = 'GET', body?: unknown): Promi
     cache: 'no-store',
     redirect: 'error',
   })
-  if (!res.headers.get('Content-Type')?.includes('application/json'))
-    throw new Failure('Bitte lade die Seite neu.')
+  if (!res.headers.get('Content-Type')?.includes('application/json')) throw new Failure('errorReload')
   const data = await res.json()
-  if (!res.ok) throw Object.assign(new Failure(data.error || 'Serverfehler'), { code: res.status })
+  if (!res.ok) throw Object.assign(new Failure(data.error || 'errorServer'), { code: res.status })
   return data
 }
 export function useSession() {
@@ -26,14 +37,14 @@ export function useSession() {
   const [socketOpen, setSocketOpen] = useState(false)
   const [statusAvailable, setStatusAvailable] = useState(false)
   const [status, setStatus] = useState<Status>({ ready: false, models: [], limits: [] })
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<string | Failure>('')
   const [active, setActive] = useState(location.hash.slice(1))
   const id = useRef(active),
     version = useRef(0),
     catalog = useRef(0),
     statusVersion = useRef(0)
   function report(e: unknown) {
-    setNotice(e instanceof Failure ? e.message : 'Verbindung fehlgeschlagen. Bitte erneut versuchen.')
+    setNotice(new Failure(failure(e)))
   }
   function select(key: string) {
     version.current++
@@ -189,7 +200,7 @@ export function useSession() {
     syncChat,
     updateStatus,
     setSettings,
-    notice,
+    notice: notice instanceof Failure ? errorText(settings.lang, notice.message) : notice,
     setNotice,
     report,
   }

@@ -42,6 +42,7 @@ import { FilesModal, SettingsModal, UsageModal, MessageModal, Markdown, remainin
 import {
   canRetry,
   draftMessage,
+  errorText,
   maxFiles,
   maxMiB,
   type Chat,
@@ -409,7 +410,7 @@ function App() {
               '\n\n' +
               m.fileIds.map((id) => '📎 ' + data.files.find((f) => f.id === id)?.name + '\n\n').join('') +
               m.text +
-              (m.error ? '\n\n' + m.error : ''),
+              (m.error ? '\n\n' + errorText(lang, m.error) : ''),
           )
           .join('\n\n')
       const link = document.createElement('a')
@@ -664,7 +665,7 @@ function App() {
                     )}
                     {!!m.fileIds.length && attachments(m.fileIds)}
                     {user ? <div className="bubble">{m.text}</div> : <Markdown text={m.text} lang={lang} />}
-                    {m.error && <p className="error">{m.error}</p>}
+                    {m.error && <p className="error">{errorText(lang, m.error)}</p>}
                     {m.trimmed && <small>{t('trimmed')}</small>}
                     {last && running ? (
                       <div className="working">
@@ -881,7 +882,13 @@ function App() {
       {modal === 'usage' && <UsageModal status={status} usage={usage} lang={lang} onClose={close} />}
       {modal === 'login' && (
         <Dialog lang={lang} close={close} title={t('connectTitle')}>
-          <p>{status.ready ? t('connectedStatus') : status.error || t('checkingStatus')}</p>
+          <p>
+            {status.ready
+              ? t('connectedStatus')
+              : status.error
+                ? errorText(lang, status.error)
+                : t('checkingStatus')}
+          </p>
           {!status.ready && (
             <p>
               {t('loginHelp')} <code>./login.sh</code>. {t('accountLocal')}

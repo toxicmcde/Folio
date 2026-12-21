@@ -22,7 +22,8 @@ import 'katex/dist/katex.min.css'
 import hljs from 'highlight.js/lib/common'
 import './extras.css'
 import type { Limit, Message, Settings, Status, Upload, Usage } from '../shared'
-import { Failure } from './client'
+import { errorText } from '../shared'
+import { failure } from './client'
 
 import { translator, effortName, type Language } from './i18n'
 
@@ -187,7 +188,7 @@ export function MessageModal({
     try {
       await onConfirm(text)
     } catch (e) {
-      setError(e instanceof Failure ? e.message : t('errorConnection'))
+      setError(failure(e))
       setSaving(false)
     }
   }
@@ -222,14 +223,16 @@ export function MessageModal({
           </>
         ) : (
           <>
-            <div className="xe-excerpt">{message.text || message.error}</div>
+            <div className="xe-excerpt">
+              {message.text || (message.error && errorText(lang, message.error))}
+            </div>
             <p>{t('keepMessages')}</p>
             {!!message.fileIds.length && <p className="xe-danger">{t('deleteAttachments')}</p>}
           </>
         )}
         {!saving && (conflict || error) && (
           <p className="xe-danger" role="alert">
-            {conflict || error}
+            {conflict || errorText(lang, error)}
           </p>
         )}
       </div>
@@ -501,7 +504,7 @@ export function UsageModal({
             {status.ready ? t('ready') : t('unavailable')}
           </span>
         </div>
-        {status.error && <p>{status.error}</p>}
+        {status.error && <p>{errorText(lang, status.error)}</p>}
         <section>
           <h3>{t('remaining')}</h3>
           {!status.limits.length && <p>{t('noLimits')}</p>}

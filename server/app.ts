@@ -5,8 +5,18 @@ import serve from '@fastify/static'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { canRetry, draftMessage, type Chat, type EventData, type Message, type Upload } from '../shared.ts'
-import { Store, check, Problem } from './store.ts'
+import {
+  canRetry,
+  draftMessage,
+  maxFiles,
+  maxMiB,
+  type Chat,
+  type EventData,
+  type Message,
+  type Upload,
+} from '../shared.ts'
+import { Store } from './store.ts'
+import { check, Problem } from './problem.ts'
 import { readContent, readFile, removeFile, saveFile } from './files.ts'
 import { network } from './network.ts'
 import { Codex } from './codex.ts'
@@ -64,10 +74,7 @@ function prepare(chat: Chat, lang: string) {
   while (first > 0 && history[first - 1].length <= budget) {
     budget -= history[--first].length + 1
   }
-  check(
-    first < history.length,
-    'Die Dateien sind zusammen zu groß. Entferne einen Anhang oder kürze deine Frage.',
-  )
+  check(first < history.length, 'errorCombinedSize')
   return { images, prompt: head + history.slice(first).join('\n'), trimmed: first > 0 }
 }
 
@@ -99,16 +106,11 @@ export async function buildApp(
     const proto = String(req.headers['x-forwarded-proto'] || '')
       .split(',')[0]
       .trim()
-    check(
-      access.authorize(req.ip, req.headers.host || '', origin, proto),
-      'Adresse oder Ursprung nicht freigegeben.',
-      403,
-    )
+    check(access.authorize(req.ip, req.headers.host || '', origin, proto), 'errorOrigin', 403)
     if (req.url.startsWith('/api/')) {
-      check(!site || site === 'same-origin' || site === 'none', 'Fremde Anfrage blockiert.', 403)
-      if (req.headers.upgrade) check(origin, 'Ursprung fehlt.', 403)
-      if (!['GET', 'HEAD'].includes(req.method))
-        check(req.headers['x-folio'] === '1', 'Ungültige Anfrage.', 403)
+      check(!site || site === 'same-origin' || site === 'none', 'errorCrossSite', 403)
+      if (req.headers.upgrade) check(origin, 'errorMissingOrigin', 403)
+      if (!['GET', 'HEAD'].includes(req.method)) check(req.headers['x-folio'] === '1', 'errorRequest', 403)
     }
   })
   app.setErrorHandler((err: Error & { statusCode?: number }, _, res) => {
@@ -116,15 +118,17 @@ export async function buildApp(
       console.warn('Folio: abgelehnte Verbindung von', _.ip)
     }
     if (err instanceof Problem) return res.code(err.code).send({ error: err.message })
-    if (err instanceof z.ZodError) return res.code(400).send({ error: 'Eingaben prüfen.' })
+    if (err instanceof z.ZodError) return res.code(400).send({ error: 'errorInput' })
+    if (err instanceof app.multipartErrors.RequestFileTooLargeError)
+      return res.code(413).send({ error: 'errorFileSize' })
     if (err.statusCode && err.statusCode < 500)
-      return res
-        .code(err.statusCode)
-        .send({ error: err.statusCode === 413 ? 'Datei oder Anfrage zu groß.' : err.message })
+      return res.code(err.statusCode).send({ error: err.statusCode === 413 ? 'errorRequestSize' : 'errorRequest' })
     console.error(err.name, err.message)
-    return res.code(500).send({ error: 'Serverfehler bei der Verarbeitung.' })
+    return res.code(500).send({ error: 'errorServer' })
   })
-  await app.register(multipart, { limits: { files: 8, fileSize: 12 * 1024 * 1024, parts: 9, fields: 0 } })
+  await app.register(multipart, {
+    limits: { files: maxFiles, fileSize: maxMiB * 1024 * 1024, parts: maxFiles + 1, fields: 0 },
+  })
   await app.register(websocket, { options: { maxPayload: 1024 } })
   app.get('/api/events', { websocket: true }, (socket) => {
     socket.on('error', () => socket.terminate())
@@ -146,11 +150,11 @@ export async function buildApp(
     const { id, mid } = z.object({ id: z.uuid(), mid: z.uuid() }).parse(req.params)
     const chat = db.chat(id)
     const index = chat.messages.findIndex((m) => m.id === mid)
-    check(index >= 0, 'Nachricht nicht gefunden.', 404)
+    check(index >= 0, 'errorMessageMissing', 404)
     return { chat, index, message: chat.messages[index] }
   }
   function updateHistory(chat: Chat, change: () => void, detached: string[] = []) {
-    check(!chat.running, 'Bitte warte auf die Antwort.', 409)
+    check(!chat.running, 'errorWait', 409)
     // Older chats did not record whether the title was set manually.
     chat.customTitle ??= !!chat.title && chat.title !== suggestedTitle(chat)
     change()
@@ -229,7 +233,7 @@ export async function buildApp(
     const { chat, message } = findMessage(req)
     const { text } = z.object({ text: messageText.min(1) }).parse(req.body)
     return updateHistory(chat, () => {
-      check(message.role === 'user', 'Nur eigene Nachrichten können bearbeitet werden.')
+      check(message.role === 'user', 'errorEditRole')
       if (text !== message.text) {
         message.text = text
         message.edited = true
@@ -252,24 +256,21 @@ export async function buildApp(
   let uploading = 0
   app.post('/api/chats/:id/files', async (req) => {
     const chatId = id(req)
-    check(!db.chat(chatId).running, 'Bitte warte auf die Antwort.', 409)
-    check(uploading < 2, 'Zwei Uploads laufen bereits.', 429)
+    check(!db.chat(chatId).running, 'errorWait', 409)
+    check(uploading < 2, 'errorUploadBusy', 429)
     const added: Upload[] = []
     uploading++
     try {
       for await (const part of req.files()) {
         const buf = await part.toBuffer()
-        check(!part.file.truncated, 'Datei zu groß (maximal 12 MiB).', 413)
-        added.push(await saveFile(part.filename, buf))
+        check(!part.file.truncated, 'errorFileSize', 413)
+        added.push(await saveFile(part.filename, buf, db.settings.lang))
       }
-      check(added.length, 'Keine Datei ausgewählt.')
+      check(added.length, 'errorNoFile')
       const c = db.chat(chatId)
-      check(!c.running, 'Bitte warte auf die Antwort.', 409)
+      check(!c.running, 'errorWait', 409)
       c.files.push(...added)
-      check(
-        c.files.length <= 16 && c.files.filter((f) => f.kind === 'image').length <= 4,
-        'Pro Chat sind 16 Dateien und davon bis zu 4 Bilder möglich.',
-      )
+      check(c.files.length <= 16 && c.files.filter((f) => f.kind === 'image').length <= 4, 'errorFileCount')
       c.draft.push(...added.map((f) => f.id))
       c.updated = Date.now()
       return write(c)
@@ -307,30 +308,27 @@ export async function buildApp(
   app.post('/api/chats/:id/send', async (req) => {
     const body = options.extend({ text: messageText, retry: z.boolean().optional() }).parse(req.body)
     const status = await codex.status()
-    check(status.ready, status.error || 'Codex nicht angemeldet.', 409)
+    check(status.ready, status.error || 'errorLogin', 409)
     const model = status.models.find((m) => m.id === body.model)
-    check(
-      model && (!body.effort || model.efforts.includes(body.effort)),
-      'Modell oder Denkstufe nicht verfügbar.',
-    )
+    check(model && (!body.effort || model.efforts.includes(body.effort)), 'errorModel')
     const chatId = id(req)
     const c = db.chat(chatId)
-    check(!c.running, 'Dieser Chat läuft bereits.', 409)
-    check(jobs.size < 3, 'Drei Anfragen laufen bereits.', 429)
+    check(!c.running, 'errorRunning', 409)
+    check(jobs.size < 3, 'errorBusy', 429)
     c.model = model.id
     c.effort = body.effort
     if (body.retry) {
-      check(canRetry(c.messages), 'Keine Antwort zum Wiederholen.')
+      check(canRetry(c.messages), 'errorRetry')
       c.messages.pop()
     } else {
       const text = draftMessage(body.text, c.draft, db.settings.uploadPrompt)
-      check(text, 'Bitte gib eine Nachricht ein.')
+      check(text, 'errorMessageRequired')
       c.messages.push({ id: randomUUID(), text, fileIds: c.draft, role: 'user' })
       if (!c.title) c.title = suggestedTitle(c)
       c.draft = []
     }
     const input = prepare(c, db.settings.lang)
-    check(!input.images.length || model.images, 'Das Modell unterstützt keine Bilder.')
+    check(!input.images.length || model.images, 'errorImages')
     const mid = randomUUID()
     const response: Message = {
       id: mid,
@@ -381,7 +379,11 @@ export async function buildApp(
         response.text = text
       })
       .catch((e) => {
-        response.error = controller.signal.aborted ? 'Anfrage abgebrochen.' : e.message
+        response.error = controller.signal.aborted
+          ? 'errorAborted'
+          : e instanceof Problem
+            ? e.message
+            : 'errorCodex'
       })
       .finally(() => {
         persist(true)
