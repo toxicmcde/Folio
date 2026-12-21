@@ -1,0 +1,5 @@
+{
+  "clients": ["192.0.2.10", "100.64.0.10"],
+  "hosts": ["folio.example"],
+  "proxies": []
+}

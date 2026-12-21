@@ -1,0 +1,44 @@
+{
+  "name": "aiinschool",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test server/*.test.ts",
+    "start": "node server/main.ts"
+  },
+  "dependencies": {
+    "@fastify/multipart": "10.1.10",
+    "@fastify/static": "11.0.0",
+    "@fastify/websocket": "11.3.8",
+    "@fontsource-variable/inter": "5.3.2",
+    "@openai/codex": "0.179.0",
+    "fastify": "5.12.10",
+    "highlight.js": "11.13.0",
+    "katex": "0.19.1",
+    "lucide-react": "1.94.0",
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "rehype-katex": "7.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
+    "saxes": "6.0.0",
+    "sharp": "0.35.6",
+    "yauzl": "3.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
+    "@types/yauzl": "3.4.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
+  }
+}
