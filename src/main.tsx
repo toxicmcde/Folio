@@ -36,12 +36,14 @@ import {
   TextCursorInput,
   SlidersHorizontal,
 } from 'lucide-react'
+import { translator, effortName, type Language } from './i18n'
 import { api, useSession } from './client'
 import { FilesModal, SettingsModal, UsageModal, MessageModal, Markdown, remaining } from './Extras'
 import {
   canRetry,
   draftMessage,
-  defaults,
+  maxFiles,
+  maxMiB,
   type Chat,
   type Message,
   type Summary,
@@ -70,7 +72,17 @@ function fitInput(el: HTMLTextAreaElement) {
   if (el.value) el.style.height = el.scrollHeight + 'px'
 }
 
-function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+function Dialog({
+  title,
+  children,
+  close,
+  lang,
+}: {
+  lang: Language
+  title: string
+  children: ReactNode
+  close: () => void
+}) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!
@@ -91,11 +103,7 @@ function Dialog({ title, children, close }: { title: string; children: ReactNode
       <div>
         <div className="dialoghead">
           <h2>{title}</h2>
-          <button
-            className="icon"
-            aria-label={document.documentElement.lang === 'de' ? 'Schließen' : 'Close'}
-            onClick={close}
-          >
+          <button className="icon" aria-label={translator(lang)('close')} onClick={close}>
             <X />
           </button>
         </div>
@@ -123,7 +131,7 @@ function App() {
     report,
   } = useSession()
   const { lang } = settings
-  const t = (de: string, en: string) => (lang === 'de' ? de : en)
+  const t = translator(lang)
   const [side, toggleSide] = useState(!mobile())
   const [menu, setMenu] = useState('')
   const [modal, open] = useState<Modal>()
@@ -157,30 +165,10 @@ function App() {
   const draft = chat?.draft || []
   const files = chat?.files || []
   const usage = messages.findLast((m) => m.usage)?.usage
-  const connection = !online
-    ? t('Verbindung prüfen', 'Check connection')
-    : status.ready
-      ? t('Codex verbunden', 'Codex connected')
-      : t('Codex anmelden', 'Connect Codex')
+  const connection = !online ? t('checkConnection') : status.ready ? t('connected') : t('connect')
   const current = chats.filter((c) => !c.archived)
-  const title = (c: Summary) => c.title || t('Neuer Chat', 'New chat')
+  const title = (c: Summary) => c.title || t('newChat')
   const close = () => open(undefined)
-  const effortName = (s: string) =>
-    (
-      ({
-        none: t('Aus', 'Off'),
-        minimal: 'Minimal',
-        low: t('Niedrig', 'Low'),
-        medium: t('Mittel', 'Medium'),
-        high: t('Hoch', 'High'),
-        xhigh: t('Sehr hoch', 'Extra high'),
-        max: 'Max',
-        ultra: 'Ultra',
-        persistent: t('Anhaltend', 'Persistent'),
-      }) as Record<string, string>
-    )[s] ||
-    s ||
-    'Auto'
   function popup(key: string) {
     setMenu(menu === key ? '' : key)
   }
@@ -311,8 +299,8 @@ function App() {
   }
   async function upload(batch: File[]) {
     if (!batch.length || running || locked) return
-    if (batch.length > 8 || batch.some((f) => f.size > 12 * 1024 * 1024))
-      return setNotice(t('Bis zu 8 Dateien mit je 12 MiB.', 'Up to 8 files at 12 MiB each.'))
+    if (batch.length > maxFiles || batch.some((f) => f.size > maxMiB * 1024 * 1024))
+      return setNotice(t('uploadLimit', { count: maxFiles, size: maxMiB }))
     setBusy(true)
     try {
       const form = new FormData()
@@ -348,7 +336,7 @@ function App() {
     if (running || locked) return
     const msg = draftMessage(text, draft, settings.uploadPrompt)
     if (!retry && !msg) {
-      if (draft.length) setNotice(t('Bitte gib eine Nachricht ein.', 'Please enter a message.'))
+      if (draft.length) setNotice(t('errorMessageRequired'))
       input.current?.focus()
       return
     }
@@ -389,11 +377,7 @@ function App() {
                 <span>{f.name}</span>
               </button>
               {isDraft && (
-                <button
-                  aria-label={t('Entfernen', 'Remove')}
-                  disabled={busy || running}
-                  onClick={() => remove(id)}
-                >
+                <button aria-label={t('remove')} disabled={busy || running} onClick={() => remove(id)}>
                   <X size={15} />
                 </button>
               )}
@@ -403,31 +387,8 @@ function App() {
       </div>
     )
   }
-  function template(i: number) {
-    const item = settings.templates[i]
-    if (
-      lang === 'en' &&
-      item.title === defaults.templates[i]?.title &&
-      item.text === defaults.templates[i]?.text
-    )
-      return [
-        {
-          title: 'Analyze file',
-          text: 'Analyze the attached files. Summarize the main points and identify supplied answers with references.',
-        },
-        {
-          title: 'Solve problems',
-          text: 'Solve each task step by step, marking which answers come from the provided material.',
-        },
-        {
-          title: 'Make study notes',
-          text: 'Make study notes with key terms, examples and review questions.',
-        },
-      ][i]
-    return item
-  }
   function insert(i: number) {
-    setText(text ? text + '\n' + template(i).text : template(i).text)
+    setText((text ? text + '\n' : '') + settings.templates[i].text)
     setMenu('')
     input.current?.focus()
   }
@@ -443,8 +404,8 @@ function App() {
           .map(
             (m) =>
               '## ' +
-              (m.role === 'user' ? t('Du', 'You') : m.model) +
-              (m.edited ? t(' (bearbeitet)', ' (edited)') : '') +
+              (m.role === 'user' ? t('you') : m.model) +
+              (m.edited ? t('editedSuffix') : '') +
               '\n\n' +
               m.fileIds.map((id) => '📎 ' + data.files.find((f) => f.id === id)?.name + '\n\n').join('') +
               m.text +
@@ -487,7 +448,7 @@ function App() {
           ) : null}
           <span>{title(c)}</span>
         </button>
-        <button className="icon" aria-label={t('Chat verwalten', 'Manage chat')} onClick={() => manage(c)}>
+        <button className="icon" aria-label={t('manageChat')} onClick={() => manage(c)}>
           <Ellipsis />
         </button>
       </div>
@@ -516,40 +477,36 @@ function App() {
               <img src="/folio.svg" alt="" />
               Folio
             </button>
-            <button
-              className="icon"
-              title={t('Seitenleiste schließen', 'Close sidebar')}
-              onClick={() => toggleSide(false)}
-            >
+            <button className="icon" title={t('closeSidebar')} onClick={() => toggleSide(false)}>
               <PanelLeft />
             </button>
           </div>
           <button disabled={busy} className="newchat" onClick={() => choose()}>
             <SquarePen />
-            {t('Neuer Chat', 'New chat')}
-            <kbd>⇧ Ctrl O</kbd>
+            {t('newChat')}
+            <kbd>{t('newShortcut')}</kbd>
           </button>
           <button className="nav" onClick={() => show('search')}>
             <Search />
-            {t('Chats durchsuchen', 'Search chats')}
-            <kbd>Ctrl K</kbd>
+            {t('searchChats')}
+            <kbd>{t('searchShortcut')}</kbd>
           </button>
           <button className="nav" onClick={() => show('archive')}>
             <Archive />
-            {t('Archiv', 'Archive')}
+            {t('archive')}
           </button>
           <div className="history">
             {!current.length && (
               <>
-                <h3>{t('Zuletzt', 'Recent')}</h3>
-                <div className="empty-side">{t('Noch keine Chats', 'No chats yet')}</div>
+                <h3>{t('recent')}</h3>
+                <div className="empty-side">{t('noChats')}</div>
               </>
             )}
             {[true, false].map((pin) => {
               const rows = current.filter((c) => c.pinned === pin)
               return rows.length ? (
                 <section key={String(pin)}>
-                  <h3>{pin ? t('Angepinnt', 'Pinned') : t('Zuletzt', 'Recent')}</h3>
+                  <h3>{pin ? t('pinned') : t('recent')}</h3>
                   {rows.map(sideRow)}
                 </section>
               ) : null
@@ -558,9 +515,7 @@ function App() {
           <div className="sidefoot">
             <button
               className="account"
-              title={
-                status.ready ? t('Kontingent und Token anzeigen', 'View allowance and tokens') : connection
-              }
+              title={status.ready ? t('viewUsage') : connection}
               onClick={() => {
                 updateStatus()
                 show(status.ready ? 'usage' : 'login')
@@ -588,7 +543,7 @@ function App() {
             </button>
             <button className="nav" onClick={() => show('settings')}>
               <Settings />
-              {t('Einstellungen', 'Settings')}
+              {t('settings')}
             </button>
           </div>
         </aside>
@@ -596,11 +551,7 @@ function App() {
       <main>
         <header className="toolbar">
           {!side && (
-            <button
-              className="icon"
-              onClick={() => toggleSide(true)}
-              title={t('Seitenleiste öffnen', 'Open sidebar')}
-            >
+            <button className="icon" onClick={() => toggleSide(true)} title={t('openSidebar')}>
               <PanelLeft />
             </button>
           )}
@@ -611,7 +562,7 @@ function App() {
             </button>
             {menu === 'model' && (
               <div className="poplist">
-                <h3>{t('Modell', 'Model')}</h3>
+                <h3>{t('model')}</h3>
                 {status.models.map((m) => (
                   <button
                     key={m.id}
@@ -624,27 +575,23 @@ function App() {
                   </button>
                 ))}
                 {!status.models.length && (
-                  <button onClick={() => show('login')}>{t('Verbindung prüfen', 'Check connection')}</button>
+                  <button onClick={() => show('login')}>{t('checkConnection')}</button>
                 )}
               </div>
             )}
           </div>
           <div className="popup effortpicker">
-            <button
-              className="ctrl effort"
-              title={t('Denkstufe', 'Reasoning effort')}
-              onClick={() => popup('effort')}
-            >
+            <button className="ctrl effort" title={t('effort')} onClick={() => popup('effort')}>
               <SlidersHorizontal />
-              <span>{effortName(effort)}</span>
+              <span>{effortName(lang, effort)}</span>
               <ChevronDown />
             </button>
             {menu === 'effort' && (
               <div className="poplist">
-                <h3>{t('Denkstufe', 'Reasoning effort')}</h3>
+                <h3>{t('effort')}</h3>
                 {model?.efforts.map((e) => (
                   <button key={e} onClick={() => pick({ ...selection, effort: e })}>
-                    {effortName(e)}
+                    {effortName(lang, e)}
                     {e === effort && <Check />}
                   </button>
                 ))}
@@ -652,30 +599,35 @@ function App() {
             )}
           </div>
           <div className="grow" />
-          <button
-            className="ctrl filesbutton"
-            title={t('Dateien im Chat', 'Chat files')}
-            onClick={() => preview()}
-          >
+          <button className="ctrl filesbutton" title={t('chatFiles')} onClick={() => preview()}>
             <FolderOpen />
-            <span>{t('Dateien', 'Files')}</span>
+            <span>{t('files')}</span>
             {files.length || ''}
           </button>
           <div className="popup">
             <button
               className={'icon ' + (temp ? 'on' : '')}
-              title={t('Temporärer Chat', 'Temporary chat')}
+              title={t('temporary')}
               onClick={() => popup('ttl')}
             >
               <Timer />
             </button>
             {menu === 'ttl' && (
               <div className="poplist right">
-                <h3>{t('Automatisch löschen', 'Auto-delete')}</h3>
+                <h3>{t('autoDelete')}</h3>
                 {chat?.expires && <small>{new Date(chat.expires).toLocaleString(lang)}</small>}
                 {[0, 15, 60, 360, 1440, 10080].map((n, i) => (
                   <button key={n} onClick={() => temporary(n)}>
-                    {[t('Aus', 'Off'), '15 min', '1 h', '6 h', '24 h', '7 d'][i]}
+                    {
+                      [
+                        t('off'),
+                        t('durationMinutes', { n: 15 }),
+                        t('durationHours', { n: 1 }),
+                        t('durationHours', { n: 6 }),
+                        t('durationHours', { n: 24 }),
+                        t('durationDays', { n: 7 }),
+                      ][i]
+                    }
                     {(chat ? !n && !temp : n === ttl) && <Check />}
                   </button>
                 ))}
@@ -683,11 +635,7 @@ function App() {
             )}
           </div>
           {chat && (
-            <button
-              className="icon"
-              onClick={() => manage(chat)}
-              aria-label={t('Chat verwalten', 'Manage chat')}
-            >
+            <button className="icon" onClick={() => manage(chat)} aria-label={t('manageChat')}>
               <Ellipsis />
             </button>
           )}
@@ -717,32 +665,25 @@ function App() {
                     {!!m.fileIds.length && attachments(m.fileIds)}
                     {user ? <div className="bubble">{m.text}</div> : <Markdown text={m.text} lang={lang} />}
                     {m.error && <p className="error">{m.error}</p>}
-                    {m.trimmed && (
-                      <small>
-                        {t(
-                          'Ältere Nachrichten wurden für diese Antwort ausgelassen.',
-                          'Older messages were omitted for this response.',
-                        )}
-                      </small>
-                    )}
+                    {m.trimmed && <small>{t('trimmed')}</small>}
                     {last && running ? (
                       <div className="working">
                         <LoaderCircle className="spin" />
-                        {t('Antwort wird erstellt …', 'Generating …')}
+                        {t('generating')}
                       </div>
                     ) : (
                       <div className="tools">
-                        {m.edited && <small>{t('Bearbeitet', 'Edited')}</small>}
+                        {m.edited && <small>{t('edited')}</small>}
                         {m.text && (
                           <button
                             className="icon"
-                            title={t('Kopieren', 'Copy')}
+                            title={t('copy')}
                             onClick={async () => {
                               try {
                                 await navigator.clipboard.writeText(m.text)
-                                setNotice(t('Kopiert', 'Copied'))
+                                setNotice(t('copied'))
                               } catch {
-                                setNotice(t('Kopieren fehlgeschlagen', 'Copy failed'))
+                                setNotice(t('copyFailed'))
                               }
                             }}
                           >
@@ -752,7 +693,7 @@ function App() {
                         {user && (
                           <button
                             className="icon"
-                            title={t('Nachricht bearbeiten', 'Edit message')}
+                            title={t('editMessage')}
                             disabled={running || locked}
                             onClick={() => show({ action: 'edit', message: m })}
                           >
@@ -762,7 +703,7 @@ function App() {
                         {last && canRetry(messages) && (
                           <button
                             className="icon"
-                            title={t('Neu generieren', 'Regenerate')}
+                            title={t('regenerate')}
                             disabled={locked}
                             onClick={() => send(true)}
                           >
@@ -771,7 +712,7 @@ function App() {
                         )}
                         <button
                           className="icon delete-message"
-                          title={t('Nachricht löschen', 'Delete message')}
+                          title={t('deleteMessage')}
                           disabled={running || locked}
                           onClick={() => show({ action: 'delete', message: m })}
                         >
@@ -790,12 +731,12 @@ function App() {
             {home && (
               <div className="welcome">
                 <img src="/plane.svg" alt="" />
-                <h1>{t('Was möchtest du lernen?', 'What would you like to learn?')}</h1>
+                <h1>{t('welcome')}</h1>
               </div>
             )}
             <div className="composer">
               {away && !home && (
-                <button className="down icon" title={t('Nach unten', 'Scroll down')} onClick={scroll}>
+                <button className="down icon" title={t('scrollDown')} onClick={scroll}>
                   <ArrowDown />
                 </button>
               )}
@@ -813,7 +754,7 @@ function App() {
                 />
                 <button
                   className="icon add"
-                  title={t('Dateien hochladen', 'Upload files')}
+                  title={t('uploadFiles')}
                   disabled={locked || running}
                   onClick={() => filePicker.current?.click()}
                 >
@@ -826,15 +767,8 @@ function App() {
                   value={text}
                   readOnly={busy}
                   onChange={(e) => setText(e.target.value)}
-                  aria-label={t('Nachricht', 'Message')}
-                  placeholder={
-                    home
-                      ? t(
-                          'Stelle eine Frage oder lade eine Datei hoch …',
-                          'Ask a question or upload a file …',
-                        )
-                      : t('Nachricht …', 'Message …')
-                  }
+                  aria-label={t('message')}
+                  placeholder={home ? t('ask') : t('messageHint')}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !mobile()) {
                       e.preventDefault()
@@ -849,25 +783,21 @@ function App() {
                   }}
                 />
                 <div className="popup">
-                  <button
-                    className="ctrl"
-                    title={t('Vorlagen', 'Templates')}
-                    onClick={() => popup('templates')}
-                  >
+                  <button className="ctrl" title={t('templates')} onClick={() => popup('templates')}>
                     <BookOpen />
-                    <span>{t('Vorlagen', 'Templates')}</span>
+                    <span>{t('templates')}</span>
                     <ChevronDown />
                   </button>
                   {menu === 'templates' && (
                     <div className="poplist up">
                       {settings.templates.map((_, i) => (
                         <button key={i} onClick={() => insert(i)}>
-                          {template(i).title}
+                          {settings.templates[i].title}
                         </button>
                       ))}
                       <button onClick={() => show('templates')}>
                         <Settings2 />
-                        {t('Vorlagen verwalten', 'Manage templates')}
+                        {t('manageTemplates')}
                       </button>
                     </div>
                   )}
@@ -876,7 +806,7 @@ function App() {
                 {running ? (
                   <button
                     className="send stop"
-                    title={t('Stoppen', 'Stop')}
+                    title={t('stop')}
                     onClick={() =>
                       api('chats/' + active + '/cancel', 'POST')
                         .then(syncChat)
@@ -889,7 +819,7 @@ function App() {
                   <button
                     className="send"
                     disabled={locked || (!text.trim() && !draft.length)}
-                    title={t('Senden', 'Send')}
+                    title={t('send')}
                     onClick={() => send()}
                   >
                     {locked ? <LoaderCircle className="spin" /> : <ArrowUp size={23} />}
@@ -904,7 +834,7 @@ function App() {
                   return (
                     <button key={i} onClick={() => insert(i)}>
                       <Icon />
-                      <span>{template(i).title}</span>
+                      <span>{settings.templates[i].title}</span>
                     </button>
                   )
                 })}
@@ -912,17 +842,12 @@ function App() {
             )}
           </div>
         </div>
-        <footer>
-          {t(
-            'Folio kann Fehler machen. Prüfe wichtige Informationen.',
-            'Folio can make mistakes. Check important information.',
-          )}
-        </footer>
+        <footer>{t('disclaimer')}</footer>
       </main>
       {drag && (
         <div className="drop" onDragLeave={() => setDrag(false)}>
           <FileUp />
-          {t('Dateien hier ablegen', 'Drop files here')}
+          {t('dropFiles')}
         </div>
       )}
       {notice && (
@@ -955,20 +880,11 @@ function App() {
       )}
       {modal === 'usage' && <UsageModal status={status} usage={usage} lang={lang} onClose={close} />}
       {modal === 'login' && (
-        <Dialog close={close} title={t('Codex verbinden', 'Connect Codex')}>
-          <p>
-            {status.ready
-              ? t('Die Verbindung steht.', 'Connected.')
-              : status.error || t('Status wird geprüft …', 'Checking status …')}
-          </p>
+        <Dialog lang={lang} close={close} title={t('connectTitle')}>
+          <p>{status.ready ? t('connectedStatus') : status.error || t('checkingStatus')}</p>
           {!status.ready && (
             <p>
-              {t(
-                'Öffne auf deinem Server den Folio-Ordner und starte',
-                'Open the Folio directory on your server and run',
-              )}{' '}
-              <code>./login.sh</code>.{' '}
-              {t('Dein Konto bleibt auf dem Server.', 'Your account stays on the server.')}
+              {t('loginHelp')} <code>./login.sh</code>. {t('accountLocal')}
             </p>
           )}
           <button
@@ -978,18 +894,15 @@ function App() {
               close()
             }}
           >
-            {t('Fertig', 'Done')}
+            {t('done')}
           </button>
         </Dialog>
       )}
       {(modal === 'archive' || modal === 'search') && (
-        <Dialog
-          close={close}
-          title={modal === 'archive' ? t('Archiv', 'Archive') : t('Chats durchsuchen', 'Search chats')}
-        >
+        <Dialog lang={lang} close={close} title={modal === 'archive' ? t('archive') : t('searchChats')}>
           {modal === 'search' && (
             <input
-              placeholder={t('Titel, Nachrichten, Dateinamen …', 'Title, messages, file names …')}
+              placeholder={t('searchHint')}
               value={query}
               maxLength={500}
               onChange={(e) => setQuery(e.target.value)}
@@ -997,15 +910,15 @@ function App() {
           )}
           <div className="results">
             {(modal === 'archive' ? chats.filter((c) => c.archived) : results).map(sideRow)}
-            <p>{t('Keine Chats gefunden', 'No chats found')}</p>
+            <p>{t('noResults')}</p>
           </div>
         </Dialog>
       )}
       {modal === 'actions' && target && (
-        <Dialog close={close} title={title(target)}>
+        <Dialog lang={lang} close={close} title={title(target)}>
           <button className="nav" onClick={() => show('rename')}>
             <TextCursorInput />
-            {t('Umbenennen', 'Rename')}
+            {t('rename')}
           </button>
           <button
             className="nav"
@@ -1017,12 +930,12 @@ function App() {
             {target.pinned ? (
               <>
                 <PinOff />
-                {t('Loslösen', 'Unpin')}
+                {t('unpin')}
               </>
             ) : (
               <>
                 <Pin />
-                {t('Anpinnen', 'Pin')}
+                {t('pin')}
               </>
             )}
           </button>
@@ -1036,27 +949,27 @@ function App() {
             {target.archived ? (
               <>
                 <ArchiveRestore />
-                {t('Wiederherstellen', 'Restore')}
+                {t('restore')}
               </>
             ) : (
               <>
                 <Archive />
-                {t('Archivieren', 'Archive')}
+                {t('archiveAction')}
               </>
             )}
           </button>
           <button className="nav" onClick={() => exportChat(target)}>
             <Download />
-            {t('Markdown exportieren', 'Export Markdown')}
+            {t('exportMarkdown')}
           </button>
           <button className="nav error" onClick={() => show('delete')}>
             <Trash2 />
-            {t('Löschen', 'Delete')}
+            {t('delete')}
           </button>
         </Dialog>
       )}
       {modal === 'rename' && target && (
-        <Dialog close={close} title={t('Chat umbenennen', 'Rename chat')}>
+        <Dialog lang={lang} close={close} title={t('renameChat')}>
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -1065,19 +978,13 @@ function App() {
             }}
           >
             <input required name="name" maxLength={150} defaultValue={title(target)} />
-            <button className="primary">{t('Speichern', 'Save')}</button>
+            <button className="primary">{t('save')}</button>
           </form>
         </Dialog>
       )}
       {modal === 'delete' && target && (
-        <Dialog close={close} title={t('Chat löschen?', 'Delete chat?')}>
-          <p>
-            „{title(target)}“{' '}
-            {t(
-              'und alle zugehörigen Dateien werden endgültig gelöscht.',
-              'and its attachments will be permanently deleted.',
-            )}
-          </p>
+        <Dialog lang={lang} close={close} title={t('deleteChat')}>
+          <p>{t('deleteChatWarning', { title: title(target) })}</p>
           <button
             className="primary danger"
             onClick={async () => {
@@ -1091,7 +998,7 @@ function App() {
               }
             }}
           >
-            {t('Endgültig löschen', 'Delete permanently')}
+            {t('deletePermanently')}
           </button>
         </Dialog>
       )}

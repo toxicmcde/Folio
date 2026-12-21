@@ -24,7 +24,7 @@ import './extras.css'
 import type { Limit, Message, Settings, Status, Upload, Usage } from '../shared'
 import { Failure } from './client'
 
-type Language = 'de' | 'en'
+import { translator, effortName, type Language } from './i18n'
 
 function CodeBlock({ children, lang }: { children: ReactNode; lang: Language }) {
   const [copied, setCopied] = useState<boolean | null>(null)
@@ -42,11 +42,11 @@ function CodeBlock({ children, lang }: { children: ReactNode; lang: Language }) 
   }, [source, syntax])
 
   if (source === null) return <pre>{children}</pre>
-  const de = lang === 'de'
+  const t = translator(lang)
   return (
     <div className="xe-code">
       <div>
-        <span>{syntax || 'Code'}</span>
+        <span>{syntax || t('code')}</span>
         <button
           type="button"
           onClick={async () => {
@@ -59,17 +59,7 @@ function CodeBlock({ children, lang }: { children: ReactNode; lang: Language }) 
           }}
         >
           {copied ? <Check size={14} /> : <Copy size={14} />}
-          {copied === null
-            ? de
-              ? 'Kopieren'
-              : 'Copy'
-            : copied
-              ? de
-                ? 'Kopiert'
-                : 'Copied'
-              : de
-                ? 'Kopieren fehlgeschlagen'
-                : 'Copy failed'}
+          {t(copied === null ? 'copy' : copied ? 'copied' : 'copyFailed')}
         </button>
       </div>
       <pre>
@@ -101,7 +91,7 @@ function Modal({
     dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus()
     return () => dialog.close()
   }, [])
-  const closeLabel = lang === 'de' ? 'Schließen' : 'Close'
+  const closeLabel = translator(lang)('close')
   return (
     <dialog
       ref={ref}
@@ -148,7 +138,7 @@ export const Markdown = memo(function Markdown({ text, lang }: { text: string; l
               <table>{children}</table>
             </div>
           ),
-          img: ({ alt }) => <em>[{alt || (lang === 'de' ? 'Bild' : 'Image')}]</em>,
+          img: ({ alt }) => <em>[{alt || translator(lang)('image')}]</em>,
           a: ({ children, href }) =>
             href && /^https?:\/\//i.test(href) ? (
               <a href={href} target="_blank" rel="noopener noreferrer">
@@ -164,8 +154,6 @@ export const Markdown = memo(function Markdown({ text, lang }: { text: string; l
     </div>
   )
 })
-
-const translator = (lang: Language) => (de: string, en: string) => (lang === 'de' ? de : en)
 
 export function MessageModal({
   action,
@@ -189,13 +177,9 @@ export function MessageModal({
   const [text, setText] = useState(message.text)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const conflict = running
-    ? t('Bitte warte auf die Antwort.', 'Wait for the response to finish.')
-    : current?.text !== message.text
-      ? t('Die Nachricht wurde inzwischen geändert oder gelöscht.', 'The message has changed or was deleted.')
-      : ''
+  const conflict = running ? t('errorWait') : current?.text !== message.text ? t('messageConflict') : ''
   const disabled = saving || !!conflict || (edit && (!text.trim() || text.trim() === message.text))
-  const title = edit ? t('Nachricht bearbeiten', 'Edit message') : t('Nachricht löschen?', 'Delete message?')
+  const title = edit ? t('editMessage') : t('confirmDeleteMessage')
   async function submit() {
     if (disabled) return
     setSaving(true)
@@ -203,11 +187,7 @@ export function MessageModal({
     try {
       await onConfirm(text)
     } catch (e) {
-      setError(
-        e instanceof Failure
-          ? e.message
-          : t('Verbindung fehlgeschlagen. Bitte erneut versuchen.', 'Connection failed. Please try again.'),
-      )
+      setError(e instanceof Failure ? e.message : t('errorConnection'))
       setSaving(false)
     }
   }
@@ -238,20 +218,13 @@ export function MessageModal({
                 }
               }}
             />
-            <p>{t('Bisherige Antworten bleiben unverändert.', 'Existing replies will stay unchanged.')}</p>
+            <p>{t('keepReplies')}</p>
           </>
         ) : (
           <>
             <div className="xe-excerpt">{message.text || message.error}</div>
-            <p>{t('Alle anderen Nachrichten bleiben erhalten.', 'All other messages will be kept.')}</p>
-            {!!message.fileIds.length && (
-              <p className="xe-danger">
-                {t(
-                  'Anhänge, die nur zu dieser Nachricht gehören, werden ebenfalls gelöscht.',
-                  'Attachments used only by this message will also be deleted.',
-                )}
-              </p>
-            )}
+            <p>{t('keepMessages')}</p>
+            {!!message.fileIds.length && <p className="xe-danger">{t('deleteAttachments')}</p>}
           </>
         )}
         {!saving && (conflict || error) && (
@@ -262,14 +235,14 @@ export function MessageModal({
       </div>
       <footer className="xe-bottom">
         <button className="xe-btn" disabled={saving} onClick={onClose}>
-          {t('Abbrechen', 'Cancel')}
+          {t('cancel')}
         </button>
         <button
           className={'xe-btn ' + (edit ? 'xe-primary' : 'xe-destructive')}
           disabled={disabled}
           onClick={submit}
         >
-          {edit ? t('Speichern', 'Save') : t('Endgültig löschen', 'Delete permanently')}
+          {edit ? t('save') : t('deletePermanently')}
         </button>
       </footer>
     </Modal>
@@ -311,23 +284,17 @@ export function SettingsModal({
     setIndex(Math.max(0, index - 1))
   }
   const themes = [
-    { value: 'system', label: 'System', Icon: Monitor },
-    { value: 'light', label: t('Hell', 'Light'), Icon: Sun },
-    { value: 'dark', label: t('Dunkel', 'Dark'), Icon: Moon },
+    { value: 'system', label: t('system'), Icon: Monitor },
+    { value: 'light', label: t('light'), Icon: Sun },
+    { value: 'dark', label: t('dark'), Icon: Moon },
   ] as const
-  const tabs = [t('Allgemein', 'General'), 'Uploads', t('Vorlagen', 'Templates')]
+  const tabs = [t('general'), t('uploads'), t('templates')]
   const invalid = templates.findIndex((row) => !row.title.trim() || !row.text.trim())
-  const error =
-    invalid >= 0
-      ? t(
-          'Vorlage ' + (invalid + 1) + ' braucht Titel und Text.',
-          'Template ' + (invalid + 1) + ' needs a title and text.',
-        )
-      : ''
-  const defaultLabel = t('Automatisch', 'Automatic')
-  const newLabel = t('Neue Vorlage', 'New template')
+  const error = invalid >= 0 ? t('invalidTemplate', { number: invalid + 1 }) : ''
+  const defaultLabel = t('automatic')
+  const newLabel = t('newTemplate')
   return (
-    <Modal title={t('Einstellungen', 'Settings')} lang={form.lang} close={onClose}>
+    <Modal title={t('settings')} lang={form.lang} close={onClose}>
       <nav className="xe-nav">
         {tabs.map((name, i) => (
           <button key={i} aria-pressed={tab === i} onClick={() => setTab(i)}>
@@ -339,7 +306,7 @@ export function SettingsModal({
         {tab === 0 && (
           <>
             <div>
-              <div className="xe-label">{t('Darstellung', 'Appearance')}</div>
+              <div className="xe-label">{t('appearance')}</div>
               <div className="xe-themes">
                 {themes.map(({ value, label, Icon }) => (
                   <button
@@ -355,27 +322,27 @@ export function SettingsModal({
             </div>
             <div className="xe-grid">
               <label>
-                {t('Sprache', 'Language')}
+                {t('language')}
                 <select value={form.lang} onChange={(e) => update({ lang: e.target.value as Language })}>
-                  <option value="de">Deutsch</option>
-                  <option value="en">English</option>
+                  <option value="de">{t('german')}</option>
+                  <option value="en">{t('english')}</option>
                 </select>
               </label>
               <label>
-                {t('Neue Chats löschen', 'Delete new chats')}
+                {t('deleteNewChats')}
                 <select value={form.ttl} onChange={(e) => update({ ttl: Number(e.target.value) })}>
-                  <option value={0}>{t('Nur manuell', 'Manually')}</option>
-                  <option value={15}>{t('Nach 15 Minuten', 'After 15 minutes')}</option>
-                  <option value={60}>{t('Nach einer Stunde', 'After an hour')}</option>
-                  <option value={360}>{t('Nach 6 Stunden', 'After 6 hours')}</option>
-                  <option value={1440}>{t('Nach einem Tag', 'After a day')}</option>
-                  <option value={10080}>{t('Nach einer Woche', 'After a week')}</option>
+                  <option value={0}>{t('manual')}</option>
+                  <option value={15}>{t('afterMinutes')}</option>
+                  <option value={60}>{t('afterHour')}</option>
+                  <option value={360}>{t('afterHours')}</option>
+                  <option value={1440}>{t('afterDay')}</option>
+                  <option value={10080}>{t('afterWeek')}</option>
                 </select>
               </label>
             </div>
             <div className="xe-grid">
               <label>
-                {t('Standardmodell', 'Default model')}
+                {t('defaultModel')}
                 <select value={form.model} onChange={(e) => update({ model: e.target.value, effort: '' })}>
                   <option value="">{defaultLabel}</option>
                   {form.model && !model && <option value={form.model}>{form.model}</option>}
@@ -387,41 +354,31 @@ export function SettingsModal({
                 </select>
               </label>
               <label>
-                {t('Denkaufwand', 'Reasoning effort')}
+                {t('effort')}
                 <select value={form.effort} onChange={(e) => update({ effort: e.target.value })}>
                   <option value="">
                     {defaultLabel}
-                    {model?.defaultEffort && ' · ' + model.defaultEffort}
+                    {model?.defaultEffort && ' · ' + effortName(form.lang, model.defaultEffort)}
                   </option>
                   {form.effort && !model?.efforts.includes(form.effort) && (
-                    <option value={form.effort}>{form.effort}</option>
+                    <option value={form.effort}>{effortName(form.lang, form.effort)}</option>
                   )}
                   {model?.efforts.map((e) => (
                     <option key={e} value={e}>
-                      {e}
+                      {effortName(form.lang, e)}
                     </option>
                   ))}
                 </select>
               </label>
             </div>
-            <p>
-              {t(
-                'Modell, Denkaufwand und Löschfrist gelten für neue Chats.',
-                'Model, reasoning effort and expiry apply to new chats.',
-              )}
-            </p>
+            <p>{t('newChatDefaults')}</p>
           </>
         )}
         {tab === 1 && (
           <>
-            <p>
-              {t(
-                'Dateien bleiben bis zum Senden im Entwurf. Ohne eigene Nachricht wird diese Anweisung verwendet. Lässt du sie leer, musst du eine Nachricht eingeben.',
-                'Files stay in the draft until you send. These instructions apply when you send without a message. Leave them blank to require a message.',
-              )}
-            </p>
+            <p>{t('uploadHelp')}</p>
             <label>
-              {t('Anweisung für Uploads', 'Upload instructions')}
+              {t('uploadPrompt')}
               <textarea
                 rows={6}
                 value={form.uploadPrompt}
@@ -431,13 +388,13 @@ export function SettingsModal({
             </label>
             {!!templates.length && (
               <label>
-                {t('Anweisung aus Vorlage übernehmen', 'Replace instructions with a template')}
+                {t('fromTemplate')}
                 <select
                   value=""
                   onChange={(e) => update({ uploadPrompt: templates[Number(e.target.value)].text })}
                 >
                   <option value="" disabled>
-                    {t('Vorlage wählen', 'Choose template')}
+                    {t('chooseTemplate')}
                   </option>
                   {templates.map((row, i) => (
                     <option value={i} key={i}>
@@ -454,7 +411,7 @@ export function SettingsModal({
             <div className="xe-row">
               {!!template && (
                 <select
-                  aria-label={t('Vorlage', 'Template')}
+                  aria-label={t('template')}
                   value={index}
                   onChange={(e) => setIndex(Number(e.target.value))}
                 >
@@ -473,7 +430,7 @@ export function SettingsModal({
             {template ? (
               <>
                 <label>
-                  {t('Titel', 'Title')}
+                  {t('title')}
                   <input
                     maxLength={80}
                     value={template.title}
@@ -481,7 +438,7 @@ export function SettingsModal({
                   />
                 </label>
                 <label>
-                  {t('Vorlagentext', 'Template text')}
+                  {t('templateText')}
                   <textarea
                     rows={6}
                     maxLength={8000}
@@ -491,16 +448,11 @@ export function SettingsModal({
                 </label>
                 <button className="xe-link xe-danger" onClick={removeTemplate}>
                   <Trash2 size={15} />
-                  {t('Vorlage löschen', 'Delete template')}
+                  {t('deleteTemplate')}
                 </button>
               </>
             ) : (
-              <p>
-                {t(
-                  'Speichere hier häufig verwendete Anweisungen für deine Chats.',
-                  'Save instructions you use often in your chats.',
-                )}
-              </p>
+              <p>{t('emptyTemplates')}</p>
             )}
           </>
         )}
@@ -512,10 +464,10 @@ export function SettingsModal({
           </span>
         )}
         <button className="xe-btn" onClick={onClose}>
-          {t('Abbrechen', 'Cancel')}
+          {t('cancel')}
         </button>
         <button className="xe-btn xe-primary" disabled={!!error} onClick={() => onSave(form)}>
-          {t('Speichern', 'Save')}
+          {t('save')}
         </button>
       </footer>
     </Modal>
@@ -541,25 +493,18 @@ export function UsageModal({
   const num = new Intl.NumberFormat(lang)
   const date = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' })
   return (
-    <Modal title={t('Nutzung', 'Usage')} lang={lang} close={onClose} variant="xe-usage">
+    <Modal title={t('usage')} lang={lang} close={onClose} variant="xe-usage">
       <div className="xe-body">
         <div className="xe-between">
           <h3>Codex</h3>
           <span className="xe-status" data-ready={status.ready}>
-            {status.ready ? t('Bereit', 'Ready') : t('Nicht bereit', 'Unavailable')}
+            {status.ready ? t('ready') : t('unavailable')}
           </span>
         </div>
         {status.error && <p>{status.error}</p>}
         <section>
-          <h3>{t('Verbleibendes Kontingent', 'Remaining allowance')}</h3>
-          {!status.limits.length && (
-            <p>
-              {t(
-                'Codex meldet zurzeit keine Kontingentdaten.',
-                'Codex is not reporting any limits right now.',
-              )}
-            </p>
-          )}
+          <h3>{t('remaining')}</h3>
+          {!status.limits.length && <p>{t('noLimits')}</p>}
           {status.limits.map((limit, index) => {
             const left = remaining(limit)
             return (
@@ -571,60 +516,43 @@ export function UsageModal({
                 <progress max={100} value={left} aria-label={limit.name} />
                 {limit.resetsAt != null && (
                   <small>
-                    {t('Nächster Reset am ', 'Resets on ')}
+                    {t('resetsOn')}
                     {date.format(limit.resetsAt)}
                   </small>
                 )}
-                {left <= 15 && (
-                  <p className="xe-danger">
-                    {left === 0
-                      ? t('Das Limit ist erreicht.', 'Limit reached.')
-                      : t('Das Kontingent ist fast aufgebraucht.', 'Allowance running low.')}
-                  </p>
-                )}
+                {left <= 15 && <p className="xe-danger">{left === 0 ? t('limitReached') : t('limitLow')}</p>}
               </div>
             )
           })}
         </section>
         <section>
-          <h3>{t('Letzte Antwort', 'Last response')}</h3>
+          <h3>{t('lastResponse')}</h3>
           {!usage ? (
-            <p>
-              {t(
-                'Für diesen Chat liegen noch keine Tokenzahlen vor.',
-                'Token counts for this chat are not available yet.',
-              )}
-            </p>
+            <p>{t('noTokens')}</p>
           ) : (
             <>
               <dl>
                 <div>
-                  <dt>{t('Eingabe', 'Input')}</dt>
+                  <dt>{t('input')}</dt>
                   <dd>{num.format(usage.input)}</dd>
                 </div>
                 <div>
-                  <dt>{t('Ausgabe', 'Output')}</dt>
+                  <dt>{t('output')}</dt>
                   <dd>{num.format(usage.output)}</dd>
                 </div>
                 <div>
-                  <dt>{t('Tokens gesamt', 'Total tokens')}</dt>
+                  <dt>{t('totalTokens')}</dt>
                   <dd>{num.format(usage.total)}</dd>
                 </div>
               </dl>
               {!!usage.context && (
                 <div className="xe-meter">
                   <div className="xe-between">
-                    <span>{t('Kontextfenster', 'Context window')}</span>
+                    <span>{t('contextWindow')}</span>
                     <b>{Math.round((usage.total * 100) / usage.context)} %</b>
                   </div>
-                  <progress
-                    max={usage.context}
-                    value={usage.total}
-                    aria-label={t('Kontextfenster', 'Context window')}
-                  />
-                  <small>
-                    {num.format(usage.total)} / {num.format(usage.context)} Tokens
-                  </small>
+                  <progress max={usage.context} value={usage.total} aria-label={t('contextWindow')} />
+                  <small>{t('tokens', { used: usage.total, total: usage.context })}</small>
                 </div>
               )}
             </>
@@ -661,19 +589,16 @@ function Preview({ file, lang }: { file: Upload; lang: Language }) {
       })
     return () => handle.abort()
   }, [url, file.kind])
-  if (failed)
-    return (
-      <p role="alert">{t('Die Vorschau konnte nicht geladen werden.', 'Preview could not be loaded.')}</p>
-    )
+  if (failed) return <p role="alert">{t('previewFailed')}</p>
   if (file.kind === 'image') return <img alt={file.name} src={url} onError={() => setFailed(true)} />
-  if (text == null) return <LoaderCircle aria-label={t('Lädt', 'Loading')} className="xe-loader" />
-  if (text === '') return <p>{t('Diese Datei ist leer.', 'This file is empty.')}</p>
+  if (text == null) return <LoaderCircle aria-label={t('loading')} className="xe-loader" />
+  if (text === '') return <p>{t('emptyFile')}</p>
   return (
     <div className="xe-preview-scroll">
       <pre>{text.slice(0, length)}</pre>
       {text.length > length && (
         <button className="xe-btn" onClick={() => setLength(length + 60_000)}>
-          {t('Mehr anzeigen', 'Show more')}
+          {t('showMore')}
         </button>
       )}
     </div>
@@ -698,10 +623,10 @@ export function FilesModal({
   const [pendingId, confirm] = useState('')
   const file = files.find((item) => item.id === id) ?? files[0]
   return (
-    <Modal title={t('Dateien im Chat', 'Chat files')} lang={lang} close={onClose} variant="xe-files">
+    <Modal title={t('chatFiles')} lang={lang} close={onClose} variant="xe-files">
       {!file ? (
         <div className="xe-body">
-          <p>{t('Dieser Chat enthält keine Dateien.', 'This chat has no files.')}</p>
+          <p>{t('noFiles')}</p>
         </div>
       ) : (
         <>
@@ -735,9 +660,9 @@ export function FilesModal({
           <footer className="xe-bottom">
             {pendingId === file.id ? (
               <>
-                <span>{t('Datei endgültig löschen?', 'Delete file permanently?')}</span>
+                <span>{t('deleteFile')}</span>
                 <button className="xe-btn" onClick={() => confirm('')}>
-                  {t('Abbrechen', 'Cancel')}
+                  {t('cancel')}
                 </button>
                 <button
                   className="xe-btn xe-destructive"
@@ -746,14 +671,14 @@ export function FilesModal({
                     confirm('')
                   }}
                 >
-                  {t('Löschen', 'Delete')}
+                  {t('delete')}
                 </button>
               </>
             ) : (
               <>
                 <button className="xe-link xe-danger" onClick={() => confirm(file.id)}>
                   <Trash2 size={15} />
-                  {t('Löschen', 'Delete')}
+                  {t('delete')}
                 </button>
                 <a
                   className="xe-btn"
@@ -761,7 +686,7 @@ export function FilesModal({
                   href={'/api/files/' + encodeURIComponent(file.id) + '/download'}
                 >
                   <Download size={15} />
-                  {t('Original laden', 'Download original')}
+                  {t('download')}
                 </a>
               </>
             )}

@@ -1,3 +1,8 @@
+import { translator, type Language } from './src/i18n.ts'
+
+export const maxFiles = 8
+export const maxMiB = 12
+
 export type Model = {
   id: string
   name: string
@@ -12,7 +17,7 @@ export type Usage = { input: number; output: number; total: number; context: num
 export type Upload = { id: string; name: string; size: number; kind: 'image' | 'text'; mime: string }
 export type Settings = {
   theme: 'light' | 'dark' | 'system'
-  lang: 'de' | 'en'
+  lang: Language
   model: string
   effort: string
   uploadPrompt: string
@@ -60,26 +65,23 @@ export type EventData =
   | { type: 'change'; id: string }
   | { type: 'delta'; id: string; mid: string; text: string; offset: number }
   | { type: 'settings' }
+export function standardTexts(lang: Language) {
+  const t = translator(lang)
+  return {
+    uploadPrompt: t('defaultPrompt'),
+    templates: [
+      { title: t('analyzeTitle'), text: t('analyzeText') },
+      { title: t('solveTitle'), text: t('solveText') },
+      { title: t('studyTitle'), text: t('studyText') },
+    ],
+  }
+}
+
 export const defaults: Settings = {
   lang: 'de',
   theme: 'system',
   model: '',
   effort: '',
   ttl: 0,
-  uploadPrompt:
-    'Analysiere die angehängten Dateien. Fasse die wichtigsten Inhalte strukturiert zusammen und beantworte enthaltene Fragen. Unterscheide ausdrücklich zwischen enthaltenen Lösungen und eigenen Schlussfolgerungen.',
-  templates: [
-    {
-      title: 'Datei analysieren',
-      text: 'Analysiere die angehängten Dateien. Fasse die wichtigsten Inhalte zusammen und kennzeichne enthaltene Musterlösungen mit Fundstellen.',
-    },
-    {
-      title: 'Aufgaben lösen',
-      text: 'Löse die Aufgaben Schritt für Schritt. Markiere, was aus dem Material stammt und was du selbst herleitest.',
-    },
-    {
-      title: 'Lernzettel erstellen',
-      text: 'Erstelle einen übersichtlichen Lernzettel mit zentralen Begriffen, Beispielen und Kontrollfragen.',
-    },
-  ],
+  ...standardTexts('de'),
 }
